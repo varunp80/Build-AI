@@ -1,0 +1,3 @@
+asset_record_id,equipment_id,manufacturer,model,serial_number,tag_number,recorded_status,recorded_location,recorded_custodian,recorded_project_id,last_updated
+AR-S1-014,EQ-SB-MVSG-0001,SwitchGear-SYN,SG11-3150,SN-SB-MVSG-0001,MV-SWG-B01,SURPLUS,Site B electrical warehouse,Synthetic EPC B,PRJ-SITE-B,2026-10-15T10:00:00Z
+AR-S1-015,EQ-SB-MVSG-0002,SwitchGear-SYN,SG11-3150,SN-SB-MVSG-0002,MV-SWG-B02,SURPLUS,Site B electrical warehouse,Synthetic EPC B,PRJ-SITE-B,2026-06-01T10:00:00Z

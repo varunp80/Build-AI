@@ -1,0 +1,1377 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://buildcycle.example/schema/v1.1/bundle.json",
+  "title": "BuildCycle Canonical Data Contracts v1.1",
+  "$defs": {
+    "EquipmentId": {"type": "string", "pattern": "^EQ-[A-Z0-9-]{3,40}$"},
+    "ProjectId": {"type": "string", "pattern": "^PRJ-[A-Z0-9-]{3,40}$"},
+    "SupplierId": {"type": "string", "pattern": "^SUP-[A-Z0-9-]{3,40}$"},
+    "DocumentId": {"type": "string", "pattern": "^DOC-[A-Z0-9-]{3,60}$"},
+    "EvidenceId": {"type": "string", "pattern": "^EV-[A-Z0-9-]{3,60}$"},
+    "RecordId": {"type": "string", "pattern": "^[A-Z]{2,6}-[A-Z0-9-]{3,60}$"},
+    "Ts": {"type": "string", "format": "date-time"},
+    "NTs": {"type": ["string", "null"], "format": "date-time"},
+    "NDate": {"type": ["string", "null"], "format": "date"},
+    "NStr": {"type": ["string", "null"]},
+    "DataOrigin": {"enum": ["SYNTHETIC", "PUBLIC", "CLIENT"]},
+    "EpistemicStatus": {"enum": ["OBSERVED", "EXTRACTED", "INFERRED", "ESTIMATED", "ASSUMED"]},
+    "VerificationStatus": {"enum": ["VERIFIED", "UNVERIFIED", "CONFLICTING", "SUPERSEDED"]},
+    "EvidenceTier": {"enum": ["T1", "T2", "T3", "T4"]},
+    "SourceReliability": {"enum": ["HIGH", "MEDIUM", "LOW"]},
+    "GateId": {"enum": ["G1_AVAILABILITY", "G2_TECHNICAL", "G3_CONDITION", "G4_AUTHORIZATION", "C_COMMERCIAL"]},
+    "GateStatus": {"enum": ["PASS", "FAIL", "UNRESOLVED", "NOT_APPLICABLE"]},
+    "AssessmentState": {"enum": ["COMPLETED", "PARTIAL", "SKIPPED_AFTER_FAIL", "AGENT_FAILED"]},
+    "OptionType": {"enum": ["REUSE", "TRANSFER_AND_REUSE", "REFURBISH_AND_REUSE", "PROCURE_NEW"]},
+    "Decision": {"enum": ["REUSE", "TRANSFER_AND_REUSE", "REFURBISH_AND_REUSE", "PROCURE_NEW", "REQUEST_ENGINEERING_REVIEW", "REQUEST_HUMAN_APPROVAL", "INSUFFICIENT_INFORMATION"]},
+    "ReadinessClass": {"enum": ["READY_FOR_REUSE", "REQUIRES_INSPECTION", "REQUIRES_REFURBISHMENT", "NOT_RECOMMENDED", "INSUFFICIENT_INFORMATION"]},
+    "InteroperabilityClass": {"enum": ["EXACT_MATCH", "POTENTIALLY_COMPATIBLE", "INCOMPATIBLE", "UNDETERMINED"]},
+    "IdentificationStatus": {"enum": ["DOCUMENT_IDENTIFIED", "IDENTITY_CORROBORATED", "IDENTITY_CONFLICTED"]},
+    "ExistenceStatus": {"enum": ["VERIFIED", "STALE_VERIFICATION", "NOT_VERIFIED", "REFUTED"]},
+    "AvailabilityStatus": {"enum": ["RELEASE_CONFIRMED", "NOT_CONFIRMED", "COMMITTED_ELSEWHERE", "UNKNOWN"]},
+    "OwnershipClass": {"enum": ["OWNER_FURNISHED", "CONTRACTOR_OWNED", "LEASED", "RENTED", "CONSIGNED", "SUPPLIER_TITLE_RETAINED", "OTHER_RESTRICTED", "UNKNOWN"]},
+    "AuthorizationState": {"enum": ["AUTHORIZATION_RECORDED", "APPROVAL_REQUIRED_NOT_OBTAINED", "PROHIBITED_BY_RECORD", "UNDETERMINED"]},
+    "EquipmentClass": {"enum": ["MV_SWITCHGEAR", "LV_SWITCHGEAR", "TRANSFORMER", "UPS", "DIESEL_GENERATOR", "POWER_DISTRIBUTION", "ELECTRICAL_CABLE", "BUSWAY_BUSDUCT", "COOLING_MECHANICAL", "OTHER"]},
+    "Band": {"enum": ["HIGH", "MEDIUM", "LOW"]},
+    "Tristate": {"enum": ["YES", "NO", "UNKNOWN"]},
+    "Quantity": {
+      "type": "object",
+      "required": ["value", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "value": {"type": "number"},
+        "unit": {"type": "string"}
+      }
+    },
+    "AttrCore": {
+      "type": "object",
+      "required": ["epistemic_status", "verification_status", "evidence_ids"],
+      "properties": {
+        "value": {},
+        "unit": {"type": ["string", "null"]},
+        "epistemic_status": {"$ref": "#/$defs/EpistemicStatus"},
+        "verification_status": {"$ref": "#/$defs/VerificationStatus"},
+        "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}},
+        "premises": {"type": "array", "items": {"type": "string"}},
+        "method": {"type": "string"},
+        "confirmation_needed": {"type": "boolean"},
+        "as_of": {"$ref": "#/$defs/NTs"},
+        "recorded_at": {"$ref": "#/$defs/NTs"},
+        "recorded_by": {"type": "string"},
+        "verification_event_id": {"$ref": "#/$defs/NStr"}
+      },
+      "allOf": [
+        {"if": {"properties": {"epistemic_status": {"enum": ["OBSERVED", "EXTRACTED"]}}}, "then": {"properties": {"evidence_ids": {"minItems": 1}}}},
+        {"if": {"properties": {"epistemic_status": {"const": "INFERRED"}}}, "then": {"required": ["premises"]}},
+        {"if": {"properties": {"epistemic_status": {"const": "ESTIMATED"}}}, "then": {"required": ["method"]}},
+        {"if": {"properties": {"epistemic_status": {"const": "ASSUMED"}}}, "then": {"required": ["confirmation_needed"]}},
+        {"if": {"properties": {"verification_status": {"const": "VERIFIED"}}}, "then": {"required": ["verification_event_id"], "properties": {"verification_event_id": {"type": "string"}, "evidence_ids": {"minItems": 1}}}}
+      ]
+    },
+    "Attr": {
+      "allOf": [{"$ref": "#/$defs/AttrCore"}],
+      "properties": {
+        "alternates": {"type": "array", "items": {"$ref": "#/$defs/AttrCore"}}
+      }
+    },
+    "RecordMeta": {
+      "type": "object",
+      "required": ["record_version", "data_origin", "created_at", "updated_at"],
+      "properties": {
+        "record_version": {"type": "integer", "minimum": 1},
+        "data_origin": {"$ref": "#/$defs/DataOrigin"},
+        "created_at": {"$ref": "#/$defs/Ts"},
+        "updated_at": {"$ref": "#/$defs/Ts"},
+        "supersedes_version": {"type": ["integer", "null"]}
+      }
+    },
+    "Project": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["project_id", "name"],
+      "properties": {
+        "project_id": {"$ref": "#/$defs/ProjectId"},
+        "name": {"type": "string"},
+        "project_type": {"enum": ["DATA_CENTRE", "OTHER_MISSION_CRITICAL", "OTHER"]},
+        "location": {
+          "type": "object",
+          "properties": {
+            "country": {"$ref": "#/$defs/NStr"},
+            "region": {"$ref": "#/$defs/NStr"},
+            "address": {"$ref": "#/$defs/NStr"},
+            "coordinates": {
+              "type": ["object", "null"],
+              "properties": {"lat": {"type": "number"}, "lon": {"type": "number"}}
+            }
+          }
+        },
+        "owner_entity": {"$ref": "#/$defs/Attr"},
+        "epc_contractor": {"$ref": "#/$defs/Attr"},
+        "phase": {"enum": ["PLANNING", "DESIGN", "PROCUREMENT", "CONSTRUCTION", "COMMISSIONING", "OPERATIONAL", "CLOSED", null]},
+        "source_document_ids": {"type": "array", "items": {"$ref": "#/$defs/DocumentId"}}
+      }
+    },
+    "Equipment": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["equipment_id", "equipment_class", "record_status"],
+      "properties": {
+        "equipment_id": {"$ref": "#/$defs/EquipmentId"},
+        "equipment_class": {"$ref": "#/$defs/EquipmentClass"},
+        "equipment_subtype": {"$ref": "#/$defs/NStr"},
+        "description": {"$ref": "#/$defs/NStr"},
+        "manufacturer": {"$ref": "#/$defs/Attr"},
+        "model": {"$ref": "#/$defs/Attr"},
+        "serial_number": {"$ref": "#/$defs/Attr"},
+        "tag_number": {"$ref": "#/$defs/Attr"},
+        "recorded_location": {"$ref": "#/$defs/Attr"},
+        "recorded_project_id": {"oneOf": [{"$ref": "#/$defs/ProjectId"}, {"type": "null"}]},
+        "specification_id": {"oneOf": [{"$ref": "#/$defs/RecordId"}, {"type": "null"}]},
+        "asset_record_ids": {"type": "array", "items": {"$ref": "#/$defs/RecordId"}},
+        "alternate_identifiers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["scheme", "value"],
+            "properties": {
+              "scheme": {"type": "string"},
+              "value": {"type": "string"},
+              "source_document_id": {"$ref": "#/$defs/DocumentId"}
+            }
+          }
+        },
+        "identification_status": {"$ref": "#/$defs/IdentificationStatus"},
+        "existence_status": {"$ref": "#/$defs/ExistenceStatus"},
+        "record_status": {"enum": ["ACTIVE", "MERGED", "RETIRED"]},
+        "merged_into": {"oneOf": [{"$ref": "#/$defs/EquipmentId"}, {"type": "null"}]}
+      }
+    },
+    "SpecAttribute": {
+      "type": "object",
+      "required": ["attribute_key", "attr"],
+      "properties": {
+        "attribute_key": {"type": "string", "pattern": "^[a-z][a-z0-9_]{2,60}$", "description": "controlled vocabulary id, unit-suffixed, e.g. rated_voltage_kv"},
+        "label": {"type": "string"},
+        "attr": {"$ref": "#/$defs/Attr"}
+      }
+    },
+    "EquipmentSpecification": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["specification_id", "subject_type", "subject_id", "specificity"],
+      "properties": {
+        "specification_id": {"$ref": "#/$defs/RecordId"},
+        "subject_type": {"enum": ["EQUIPMENT", "QUOTED_ITEM", "MODEL"]},
+        "subject_id": {"type": "string"},
+        "specificity": {"enum": ["UNIT_LEVEL", "MODEL_LEVEL"], "description": "MODEL_LEVEL attributes can never support G2 PASS for a specific unit"},
+        "attributes": {"type": "array", "items": {"$ref": "#/$defs/SpecAttribute"}},
+        "configuration_notes": {"type": "array", "items": {"type": "string"}},
+        "source_document_ids": {"type": "array", "items": {"$ref": "#/$defs/DocumentId"}}
+      }
+    },
+    "AssetRecord": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["asset_record_id", "record_type", "source_document_id", "ingested_at"],
+      "properties": {
+        "asset_record_id": {"$ref": "#/$defs/RecordId"},
+        "record_type": {"enum": ["ASSET_REGISTER", "INVENTORY", "WAREHOUSE", "PURCHASE_ORDER", "DELIVERY_NOTE", "SURPLUS_LIST", "HANDOVER", "OTHER"]},
+        "source_system": {"$ref": "#/$defs/NStr"},
+        "source_document_id": {"$ref": "#/$defs/DocumentId"},
+        "source_row_ref": {"$ref": "#/$defs/NStr"},
+        "raw_fields": {"type": "object"},
+        "recorded_status": {"$ref": "#/$defs/NStr"},
+        "recorded_location": {"$ref": "#/$defs/NStr"},
+        "recorded_custodian": {"$ref": "#/$defs/NStr"},
+        "recorded_project_id": {"oneOf": [{"$ref": "#/$defs/ProjectId"}, {"type": "null"}]},
+        "last_updated_in_source": {"$ref": "#/$defs/NTs"},
+        "equipment_id": {"oneOf": [{"$ref": "#/$defs/EquipmentId"}, {"type": "null"}]},
+        "mapping_basis": {"type": "array", "items": {"enum": ["SERIAL_MATCH", "MODEL_AND_TAG_MATCH", "MANUAL_STEWARD_MAP", "UNMAPPED"]}},
+        "quality_flags": {"type": "array", "items": {"enum": ["DUPLICATE", "INCOMPLETE", "CONTRADICTORY", "STALE_RECORD"]}},
+        "ingested_at": {"$ref": "#/$defs/Ts"},
+        "evidence_tier": {"const": "T3"}
+      }
+    },
+    "EquipmentAvailability": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["availability_id", "equipment_id", "as_of", "identification_status", "existence", "availability"],
+      "properties": {
+        "availability_id": {"$ref": "#/$defs/RecordId"},
+        "equipment_id": {"$ref": "#/$defs/EquipmentId"},
+        "as_of": {"$ref": "#/$defs/Ts"},
+        "identification_status": {"$ref": "#/$defs/IdentificationStatus"},
+        "identification_basis": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["record_ref", "tier"],
+            "properties": {
+              "record_ref": {"type": "string"},
+              "tier": {"$ref": "#/$defs/EvidenceTier"},
+              "attributes_matched": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "existence": {
+          "type": "object",
+          "required": ["status"],
+          "properties": {
+            "status": {"$ref": "#/$defs/ExistenceStatus"},
+            "verification_inspection_id": {"oneOf": [{"$ref": "#/$defs/RecordId"}, {"type": "null"}]},
+            "verified_by": {"$ref": "#/$defs/NStr"},
+            "verified_at": {"$ref": "#/$defs/NTs"},
+            "location_observed": {"$ref": "#/$defs/NStr"},
+            "serial_observed": {"$ref": "#/$defs/NStr"},
+            "age_days_at_as_of": {"type": ["integer", "null"]},
+            "freshness_window_days": {"type": ["integer", "null"]},
+            "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+          }
+        },
+        "availability": {
+          "type": "object",
+          "required": ["status"],
+          "properties": {
+            "status": {"$ref": "#/$defs/AvailabilityStatus"},
+            "reserved_elsewhere": {"$ref": "#/$defs/Tristate"},
+            "installed": {"$ref": "#/$defs/Tristate"},
+            "allocated_to_other_project": {"$ref": "#/$defs/Tristate"},
+            "custodian_release_confirmed": {"$ref": "#/$defs/Tristate"},
+            "custodian": {"$ref": "#/$defs/NStr"},
+            "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+          }
+        }
+      }
+    },
+    "InspectionRecord": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["inspection_record_id", "equipment_id", "inspection_type", "source_document_id"],
+      "properties": {
+        "inspection_record_id": {"$ref": "#/$defs/RecordId"},
+        "equipment_id": {"$ref": "#/$defs/EquipmentId"},
+        "inspection_type": {"enum": ["PHYSICAL_VERIFICATION", "RECEIVING", "STORAGE", "PRE_REUSE", "FAT", "SAT", "COMMISSIONING", "MAINTENANCE", "ROUTINE_TEST", "THERMOGRAPHY", "PARTIAL_DISCHARGE", "OIL_ANALYSIS", "BATTERY_TEST", "LOAD_TEST", "OTHER"]},
+        "performed_by": {
+          "type": ["object", "null"],
+          "properties": {"name": {"type": "string"}, "role": {"type": "string"}, "organisation": {"type": "string"}}
+        },
+        "performed_at": {"$ref": "#/$defs/NTs"},
+        "valid_until": {"$ref": "#/$defs/NDate"},
+        "location": {"$ref": "#/$defs/NStr"},
+        "serial_observed": {"$ref": "#/$defs/NStr"},
+        "nameplate_observed": {"type": ["object", "null"]},
+        "result": {"enum": ["PASS", "FAIL", "CONDITIONAL", "NOT_STATED"]},
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["description"],
+            "properties": {
+              "description": {"type": "string"},
+              "severity": {"enum": ["INFO", "MINOR", "MAJOR", "CRITICAL", null]},
+              "status": {"enum": ["OPEN", "CLOSED", "UNKNOWN"]}
+            }
+          }
+        },
+        "signed": {"type": ["boolean", "null"]},
+        "source_document_id": {"$ref": "#/$defs/DocumentId"},
+        "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}},
+        "evidence_tier": {"enum": ["T1", "T2"]}
+      }
+    },
+    "EquipmentCondition": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["condition_id", "equipment_id", "as_of", "readiness_classification"],
+      "properties": {
+        "condition_id": {"$ref": "#/$defs/RecordId"},
+        "equipment_id": {"$ref": "#/$defs/EquipmentId"},
+        "as_of": {"$ref": "#/$defs/Ts"},
+        "lifecycle_state": {"enum": ["STORED_NEVER_INSTALLED", "INSTALLED_UNENERGISED", "ENERGISED_AND_REMOVED", "UNKNOWN"]},
+        "readiness_classification": {"$ref": "#/$defs/ReadinessClass"},
+        "evidence_inventory": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["evidence_type", "present"],
+            "properties": {
+              "evidence_type": {"type": "string"},
+              "present": {"type": "boolean"},
+              "inspection_record_id": {"oneOf": [{"$ref": "#/$defs/RecordId"}, {"type": "null"}]},
+              "issuer": {"$ref": "#/$defs/NStr"},
+              "date": {"$ref": "#/$defs/NDate"},
+              "covers_this_unit": {"$ref": "#/$defs/Tristate"},
+              "validity_status": {"enum": ["CURRENT", "STALE", "UNKNOWN"]},
+              "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+            }
+          }
+        },
+        "defects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["description", "basis"],
+            "properties": {
+              "description": {"type": "string"},
+              "basis": {"enum": ["EVIDENCED", "SUSPECTED"]},
+              "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+            }
+          }
+        },
+        "refurbishment_scope": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["defect_ref", "scope_description"],
+            "properties": {
+              "defect_ref": {"type": "string"},
+              "scope_description": {"type": "string"},
+              "required_retest": {"type": "array", "items": {"type": "string"}},
+              "documented_cost": {"oneOf": [{"$ref": "#/$defs/Attr"}, {"type": "null"}]},
+              "documented_duration": {"oneOf": [{"$ref": "#/$defs/Attr"}, {"type": "null"}]}
+            }
+          }
+        },
+        "warranty_report": {
+          "type": "object",
+          "properties": {
+            "warranty_documented": {"$ref": "#/$defs/Tristate"},
+            "start": {"$ref": "#/$defs/NDate"},
+            "expiry": {"$ref": "#/$defs/NDate"},
+            "relocation_conditions_as_written": {"type": "array", "items": {"type": "string"}},
+            "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+          }
+        },
+        "records_missing": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "OwnershipRecord": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["ownership_record_id", "equipment_id", "ownership_class"],
+      "properties": {
+        "ownership_record_id": {"$ref": "#/$defs/RecordId"},
+        "equipment_id": {"$ref": "#/$defs/EquipmentId"},
+        "ownership_class": {"$ref": "#/$defs/OwnershipClass"},
+        "title_holder": {"$ref": "#/$defs/Attr"},
+        "custodian": {"$ref": "#/$defs/Attr"},
+        "third_party_interests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["party", "interest_type"],
+            "properties": {
+              "party": {"type": "string"},
+              "interest_type": {"enum": ["LESSOR", "LENDER", "SUPPLIER_TITLE_RETENTION", "INSURER", "OTHER"]},
+              "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+            }
+          }
+        },
+        "transfer_conditions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["condition_text", "citation"],
+            "properties": {
+              "condition_text": {"type": "string"},
+              "citation": {
+                "type": "object",
+                "required": ["source_document_id"],
+                "properties": {
+                  "source_document_id": {"$ref": "#/$defs/DocumentId"},
+                  "clause": {"$ref": "#/$defs/NStr"},
+                  "page": {"type": ["integer", "null"]}
+                }
+              },
+              "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+            }
+          }
+        },
+        "flags": {"type": "array", "items": {"enum": ["WARRANTY", "INSURANCE", "RESPONSIBILITY", "LIEN_OR_ENCUMBRANCE"]}},
+        "verification_status": {"$ref": "#/$defs/VerificationStatus"}
+      }
+    },
+    "TransferAuthorization": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["authorization_id", "equipment_id", "to_project_id", "authorization_state"],
+      "properties": {
+        "authorization_id": {"$ref": "#/$defs/RecordId"},
+        "equipment_id": {"$ref": "#/$defs/EquipmentId"},
+        "from_project_id": {"oneOf": [{"$ref": "#/$defs/ProjectId"}, {"type": "null"}]},
+        "to_project_id": {"$ref": "#/$defs/ProjectId"},
+        "scope": {"$ref": "#/$defs/NStr"},
+        "required_approvers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["party", "role", "basis"],
+            "properties": {
+              "party": {"type": "string"},
+              "role": {"enum": ["OWNER", "EPC_CONTRACTOR", "LESSOR", "LENDER", "INSURER", "MANUFACTURER_WARRANTY", "OTHER"]},
+              "basis": {"enum": ["DOCUMENTED_REQUIREMENT", "QUESTION_FOR_REVIEW"]},
+              "basis_document_id": {"oneOf": [{"$ref": "#/$defs/DocumentId"}, {"type": "null"}]},
+              "clause": {"$ref": "#/$defs/NStr"}
+            }
+          }
+        },
+        "approvals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["party", "status"],
+            "properties": {
+              "party": {"type": "string"},
+              "status": {"enum": ["REQUESTED", "GRANTED", "REFUSED", "CONDITIONAL", "EXPIRED"]},
+              "document_id": {"oneOf": [{"$ref": "#/$defs/DocumentId"}, {"type": "null"}]},
+              "issued_at": {"$ref": "#/$defs/NTs"},
+              "covers_equipment_id": {"$ref": "#/$defs/EquipmentId"},
+              "covers_project_id": {"$ref": "#/$defs/ProjectId"},
+              "conditions": {"type": "array", "items": {"type": "string"}}
+            },
+            "allOf": [
+              {"if": {"properties": {"status": {"enum": ["GRANTED", "CONDITIONAL"]}}}, "then": {"required": ["document_id", "issued_at"], "properties": {"document_id": {"type": "string"}}}}
+            ]
+          }
+        },
+        "authorization_state": {"$ref": "#/$defs/AuthorizationState"},
+        "next_approval_step": {
+          "type": ["object", "null"],
+          "properties": {"human_role": {"type": "string"}, "document_needed": {"type": "string"}, "note": {"type": "string"}}
+        },
+        "missing_documents": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "RequirementItem": {
+      "type": "object",
+      "required": ["requirement_item_id", "attribute_key", "operator", "mandatory"],
+      "properties": {
+        "requirement_item_id": {"$ref": "#/$defs/RecordId"},
+        "attribute_key": {"type": "string", "pattern": "^[a-z][a-z0-9_]{2,60}$"},
+        "operator": {"enum": ["EQ", "GTE", "LTE", "RANGE", "IN", "EXISTS", "TEXT_MATCH"]},
+        "required_value": {},
+        "unit": {"$ref": "#/$defs/NStr"},
+        "tolerance": {
+          "type": ["object", "null"],
+          "required": ["type", "value"],
+          "properties": {"type": {"enum": ["ABS", "REL"]}, "value": {"type": "number"}}
+        },
+        "mandatory": {"type": "boolean"},
+        "verification_status": {"$ref": "#/$defs/VerificationStatus"},
+        "source_document_id": {"oneOf": [{"$ref": "#/$defs/DocumentId"}, {"type": "null"}]}
+      }
+    },
+    "ProjectRequirement": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["requirement_id", "project_id", "equipment_class", "items"],
+      "properties": {
+        "requirement_id": {"$ref": "#/$defs/RecordId"},
+        "project_id": {"$ref": "#/$defs/ProjectId"},
+        "package_ref": {"$ref": "#/$defs/NStr"},
+        "equipment_class": {"$ref": "#/$defs/EquipmentClass"},
+        "quantity": {"type": ["integer", "null"], "minimum": 1},
+        "items": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/RequirementItem"}},
+        "required_on_site_date": {"$ref": "#/$defs/NDate"},
+        "decision_by_date": {"$ref": "#/$defs/NDate"},
+        "budget_limit": {"oneOf": [{"$ref": "#/$defs/Attr"}, {"type": "null"}]},
+        "priority": {"enum": ["SCHEDULE", "COST"]},
+        "engineering_signoff_required": {"type": "boolean"},
+        "requirement_confirmed_by": {"$ref": "#/$defs/NStr"},
+        "requirement_confirmed_at": {"$ref": "#/$defs/NTs"}
+      }
+    },
+    "Supplier": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["supplier_id", "name"],
+      "properties": {
+        "supplier_id": {"$ref": "#/$defs/SupplierId"},
+        "name": {"type": "string"},
+        "country": {"$ref": "#/$defs/NStr"},
+        "certifications": {"type": "array", "items": {"$ref": "#/$defs/Attr"}},
+        "references_provided": {"type": "array", "items": {"$ref": "#/$defs/Attr"}},
+        "documented_delivery_history": {"type": "array", "items": {"$ref": "#/$defs/Attr"}, "description": "empty unless supplied; the only permitted basis for a predicted lead time"}
+      }
+    },
+    "CommercialTerm": {
+      "type": "object",
+      "required": ["inclusion_status"],
+      "properties": {
+        "inclusion_status": {"enum": ["INCLUDED", "EXCLUDED", "PARTIAL", "NOT_STATED"]},
+        "amount": {"oneOf": [{"$ref": "#/$defs/Attr"}, {"type": "null"}]},
+        "text": {"$ref": "#/$defs/NStr"},
+        "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+      }
+    },
+    "SupplierQuotation": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["quotation_id", "supplier_id", "source_document_id"],
+      "properties": {
+        "quotation_id": {"$ref": "#/$defs/RecordId"},
+        "supplier_id": {"$ref": "#/$defs/SupplierId"},
+        "project_id": {"oneOf": [{"$ref": "#/$defs/ProjectId"}, {"type": "null"}]},
+        "requirement_id": {"oneOf": [{"$ref": "#/$defs/RecordId"}, {"type": "null"}]},
+        "issued_date": {"$ref": "#/$defs/NDate"},
+        "valid_until": {"$ref": "#/$defs/NDate"},
+        "currency": {"type": ["string", "null"], "pattern": "^[A-Z]{3}$"},
+        "line_items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["description"],
+            "properties": {
+              "description": {"type": "string"},
+              "quantity": {"type": ["number", "null"]},
+              "unit_price": {"oneOf": [{"$ref": "#/$defs/Attr"}, {"type": "null"}]},
+              "line_total": {"oneOf": [{"$ref": "#/$defs/Attr"}, {"type": "null"}]}
+            }
+          }
+        },
+        "offered_equipment": {
+          "type": "object",
+          "properties": {
+            "manufacturer": {"$ref": "#/$defs/Attr"},
+            "model": {"$ref": "#/$defs/Attr"},
+            "specification_id": {"oneOf": [{"$ref": "#/$defs/RecordId"}, {"type": "null"}]}
+          }
+        },
+        "terms": {
+          "type": "object",
+          "properties": {
+            "taxes_duties": {"$ref": "#/$defs/CommercialTerm"},
+            "freight": {"$ref": "#/$defs/CommercialTerm"},
+            "incoterms": {"$ref": "#/$defs/NStr"},
+            "insurance": {"$ref": "#/$defs/CommercialTerm"},
+            "installation": {"$ref": "#/$defs/CommercialTerm"},
+            "commissioning": {"$ref": "#/$defs/CommercialTerm"},
+            "spares": {"$ref": "#/$defs/CommercialTerm"},
+            "documentation": {"$ref": "#/$defs/CommercialTerm"},
+            "warranty": {"$ref": "#/$defs/CommercialTerm"},
+            "payment_terms": {"$ref": "#/$defs/CommercialTerm"},
+            "price_adjustment": {"$ref": "#/$defs/CommercialTerm"},
+            "liquidated_damages": {"$ref": "#/$defs/CommercialTerm"}
+          }
+        },
+        "exclusions": {"type": "array", "items": {"type": "string"}},
+        "delivery_schedule_id": {"oneOf": [{"$ref": "#/$defs/RecordId"}, {"type": "null"}]},
+        "source_document_id": {"$ref": "#/$defs/DocumentId"}
+      }
+    },
+    "DeliverySchedule": {
+      "allOf": [{"$ref": "#/$defs/RecordMeta"}],
+      "type": "object",
+      "required": ["delivery_schedule_id", "quotation_id"],
+      "properties": {
+        "delivery_schedule_id": {"$ref": "#/$defs/RecordId"},
+        "quotation_id": {"$ref": "#/$defs/RecordId"},
+        "quoted_delivery": {
+          "type": ["object", "null"],
+          "required": ["value", "unit", "starting_event"],
+          "properties": {
+            "value": {"type": ["number", "string"]},
+            "unit": {"enum": ["WEEKS", "DAYS", "DATE"]},
+            "starting_event": {"type": "string"},
+            "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+          }
+        },
+        "milestones": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": {"type": "string"},
+              "offset_weeks": {"type": ["number", "null"]},
+              "depends_on": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "dependencies_flagged": {"type": "array", "items": {"type": "string"}},
+        "predicted_lead_time": {
+          "type": ["object", "null"],
+          "required": ["value", "unit", "basis_evidence_ids", "method"],
+          "properties": {
+            "value": {"type": "number"},
+            "unit": {"const": "WEEKS"},
+            "basis_evidence_ids": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/EvidenceId"}},
+            "method": {"type": "string"}
+          },
+          "description": "null unless documented delivery history exists in the store; quoted delivery is never copied here"
+        }
+      }
+    },
+    "Evidence": {
+      "type": "object",
+      "required": ["evidence_id", "source_document_id", "document_version", "location", "evidence_tier", "epistemic_status", "verification_status", "data_origin", "source_reliability", "content_hash", "ingested_at"],
+      "properties": {
+        "evidence_id": {"$ref": "#/$defs/EvidenceId"},
+        "source_document_id": {"$ref": "#/$defs/DocumentId"},
+        "document_version": {"type": "string"},
+        "source_timestamp": {"$ref": "#/$defs/NTs"},
+        "ingested_at": {"$ref": "#/$defs/Ts"},
+        "location": {
+          "type": "object",
+          "properties": {
+            "page": {"type": ["integer", "null"]},
+            "sheet": {"$ref": "#/$defs/NStr"},
+            "row": {"type": ["integer", "null"]},
+            "cell": {"$ref": "#/$defs/NStr"},
+            "field": {"$ref": "#/$defs/NStr"},
+            "clause": {"$ref": "#/$defs/NStr"},
+            "char_start": {"type": ["integer", "null"]},
+            "char_end": {"type": ["integer", "null"]}
+          }
+        },
+        "extracted_passage": {"type": ["string", "null"], "maxLength": 1500},
+        "content_hash": {"type": "string", "description": "hash of the document version; validate_evidence recomputes it"},
+        "evidence_tier": {"$ref": "#/$defs/EvidenceTier"},
+        "epistemic_status": {"$ref": "#/$defs/EpistemicStatus"},
+        "verification_status": {"$ref": "#/$defs/VerificationStatus"},
+        "source_reliability": {"$ref": "#/$defs/SourceReliability"},
+        "issuer": {"$ref": "#/$defs/NStr"},
+        "verifier": {
+          "type": ["object", "null"],
+          "properties": {"name": {"type": "string"}, "role": {"type": "string"}},
+          "description": "required for T1"
+        },
+        "supports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["entity_id", "attribute"],
+            "properties": {"entity_id": {"type": "string"}, "attribute": {"type": "string"}}
+          }
+        },
+        "supersedes_evidence_id": {"oneOf": [{"$ref": "#/$defs/EvidenceId"}, {"type": "null"}]},
+        "data_origin": {"$ref": "#/$defs/DataOrigin"}
+      },
+      "allOf": [
+        {"if": {"properties": {"evidence_tier": {"const": "T1"}}}, "then": {"required": ["verifier", "source_timestamp"], "properties": {"verifier": {"type": "object"}}}}
+      ]
+    },
+    "VerificationEvent": {
+      "type": "object",
+      "required": ["verification_event_id", "entity_type", "entity_id", "field", "verified_value", "actor", "occurred_at", "basis_evidence_ids"],
+      "properties": {
+        "verification_event_id": {"$ref": "#/$defs/RecordId"},
+        "entity_type": {"type": "string"},
+        "entity_id": {"type": "string"},
+        "field": {"type": "string"},
+        "verified_value": {},
+        "unit": {"$ref": "#/$defs/NStr"},
+        "actor": {
+          "type": "object",
+          "required": ["kind", "name"],
+          "properties": {
+            "kind": {"enum": ["HUMAN", "T1_RECORD"]},
+            "name": {"type": "string"},
+            "role": {"type": "string"}
+          },
+          "description": "agents are never valid actors"
+        },
+        "occurred_at": {"$ref": "#/$defs/Ts"},
+        "basis_evidence_ids": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/EvidenceId"}},
+        "note": {"$ref": "#/$defs/NStr"}
+      }
+    },
+    "ProposedUpdate": {
+      "type": "object",
+      "required": ["update_id", "proposed_by_task_id", "entity_type", "entity_id", "field", "proposed_value", "epistemic_status", "evidence_ids", "justification"],
+      "properties": {
+        "update_id": {"$ref": "#/$defs/RecordId"},
+        "proposed_by_task_id": {"type": "string"},
+        "entity_type": {"type": "string"},
+        "entity_id": {"type": "string"},
+        "field": {"type": "string"},
+        "proposed_value": {},
+        "unit": {"$ref": "#/$defs/NStr"},
+        "epistemic_status": {"$ref": "#/$defs/EpistemicStatus"},
+        "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}},
+        "existing_value": {},
+        "existing_verification_status": {"oneOf": [{"$ref": "#/$defs/VerificationStatus"}, {"type": "null"}]},
+        "justification": {"type": "string", "minLength": 10},
+        "disposition": {"enum": ["PROPOSED", "ACCEPTED_UNVERIFIED", "REPLACED_LOWER_TIER", "CONFLICT_RECORDED", "REJECTED"], "description": "set by the store, never by the proposer"}
+      }
+    },
+    "ConfidenceItem": {
+      "type": "object",
+      "required": ["item_id", "mandatory", "best_evidence", "checked"],
+      "properties": {
+        "item_id": {"type": "string"},
+        "mandatory": {"type": "boolean"},
+        "best_evidence": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "required": ["evidence_id", "tier", "source_reliability"],
+              "properties": {
+                "evidence_id": {"$ref": "#/$defs/EvidenceId"},
+                "tier": {"$ref": "#/$defs/EvidenceTier"},
+                "source_reliability": {"$ref": "#/$defs/SourceReliability"}
+              }
+            }
+          ]
+        },
+        "checked": {"type": "boolean"}
+      }
+    },
+    "ConfidenceInputs": {
+      "type": "object",
+      "required": ["gate_id", "determination_mode", "items"],
+      "properties": {
+        "gate_id": {"$ref": "#/$defs/GateId"},
+        "determination_mode": {"enum": ["STATUS_PASS", "STATUS_FAIL", "STATUS_UNRESOLVED"], "description": "for STATUS_FAIL, items list only the checks that establish the failure"},
+        "items": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ConfidenceItem"}},
+        "independent_agreeing_records": {"type": "integer", "minimum": 0},
+        "disagreeing_records": {"type": "integer", "minimum": 0},
+        "technical_uncertainty_flags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["flag", "severity"],
+            "properties": {"flag": {"type": "string"}, "severity": {"enum": ["LOW", "MEDIUM", "HIGH"]}}
+          }
+        },
+        "unresolved_conflict": {"type": "boolean"},
+        "has_t1_verification": {"type": "boolean"},
+        "has_unit_level_evidence": {"type": "boolean"},
+        "agent_failed": {"type": "boolean"}
+      }
+    },
+    "ConfidenceResult": {
+      "type": "object",
+      "required": ["gate_id", "score", "band", "components", "caps_applied", "drivers", "calibration_status"],
+      "properties": {
+        "gate_id": {"$ref": "#/$defs/GateId"},
+        "score": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "band": {"enum": ["HIGH", "MEDIUM", "LOW", "NOT_COMPUTED"]},
+        "components": {
+          "type": "object",
+          "properties": {
+            "evidence_quality": {"type": "number"},
+            "completeness": {"type": "number"},
+            "agreement": {"type": "number"},
+            "uncertainty": {"type": "number"}
+          }
+        },
+        "caps_applied": {"type": "array", "items": {"type": "string"}},
+        "drivers": {"type": "array", "items": {"type": "string"}},
+        "calibration_status": {"const": "UNCALIBRATED", "description": "no validation data exists; the score ranks evidential support and is not a probability"},
+        "score_source": {"enum": ["SCORER_TOOL", "QUALITATIVE_FALLBACK"]}
+      }
+    },
+    "AgentRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task_id", "correlation_id", "idempotency_key", "agent_id", "option_type", "data_origin", "deadline_ms"],
+      "properties": {
+        "task_id": {"type": "string", "format": "uuid"},
+        "correlation_id": {"type": "string", "format": "uuid"},
+        "idempotency_key": {"type": "string", "minLength": 8},
+        "agent_id": {"enum": ["discover_assets", "assess_interoperability", "assess_condition", "assess_transfer_authorization", "analyse_procurement"]},
+        "option_type": {"oneOf": [{"$ref": "#/$defs/OptionType"}, {"const": "NONE"}]},
+        "equipment_ids": {"type": "array", "items": {"$ref": "#/$defs/EquipmentId"}},
+        "quotation_ids": {"type": "array", "items": {"$ref": "#/$defs/RecordId"}},
+        "project_ids": {"type": "array", "items": {"$ref": "#/$defs/ProjectId"}},
+        "requirement_refs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["requirement_id", "mandatory_item_ids"],
+            "properties": {
+              "requirement_id": {"$ref": "#/$defs/RecordId"},
+              "mandatory_item_ids": {"type": "array", "items": {"$ref": "#/$defs/RecordId"}}
+            }
+          }
+        },
+        "supplier_ids": {"type": "array", "items": {"$ref": "#/$defs/SupplierId"}},
+        "specific_questions": {"type": "array", "items": {"type": "string"}},
+        "evidence_scope": {"type": "array", "items": {"$ref": "#/$defs/DocumentId"}},
+        "constraints": {
+          "type": "object",
+          "properties": {
+            "physical_verification_max_age_days": {"type": "integer"},
+            "inspection_validity_days": {"type": "integer"},
+            "minimum_evidence_tier": {"$ref": "#/$defs/EvidenceTier"},
+            "demand_filter": {
+              "type": "object",
+              "properties": {
+                "equipment_class": {"$ref": "#/$defs/EquipmentClass"},
+                "rating_band": {"type": "object"},
+                "excluded_project_ids": {"type": "array", "items": {"$ref": "#/$defs/ProjectId"}}
+              }
+            },
+            "engineering_signoff_required_classes": {"type": "array", "items": {"$ref": "#/$defs/EquipmentClass"}},
+            "fx_rates": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["from", "to", "rate", "source", "as_of"],
+                "properties": {
+                  "from": {"type": "string"},
+                  "to": {"type": "string"},
+                  "rate": {"type": "number"},
+                  "source": {"type": "string"},
+                  "as_of": {"type": "string", "format": "date"}
+                }
+              }
+            }
+          }
+        },
+        "data_origin": {"$ref": "#/$defs/DataOrigin"},
+        "deadline_ms": {"type": "integer", "minimum": 1000, "maximum": 300000}
+      },
+      "description": "agent-specific rules: discover_assets requires option_type NONE or a type plus a demand_filter; assess_interoperability, assess_condition and assess_transfer_authorization require at least one equipment_id (or a quotation reference for G2 on PROCURE_NEW); analyse_procurement requires a requirement_ref"
+    },
+    "CheckItem": {
+      "type": "object",
+      "required": ["check_id", "description"],
+      "properties": {
+        "check_id": {"type": "string"},
+        "description": {"type": "string"},
+        "mandatory": {"type": "boolean"},
+        "result_ref": {"type": "string"}
+      }
+    },
+    "NotCheckedItem": {
+      "type": "object",
+      "required": ["check_id", "description", "reason", "mandatory"],
+      "properties": {
+        "check_id": {"type": "string"},
+        "description": {"type": "string"},
+        "mandatory": {"type": "boolean"},
+        "reason": {"enum": ["MISSING_ATTRIBUTE", "MISSING_DOCUMENT", "ONLY_T3_T4_EVIDENCE", "CONFLICTING_SOURCES", "OUT_OF_SCOPE", "TOOL_FAILURE", "NOT_PROVIDED_IN_REQUEST"]},
+        "missing_item": {"$ref": "#/$defs/NStr"}
+      }
+    },
+    "Finding": {
+      "type": "object",
+      "required": ["finding_id", "subject_id", "attribute", "epistemic_status", "evidence_ids", "evidence_tier", "verification_status"],
+      "properties": {
+        "finding_id": {"type": "string"},
+        "subject_id": {"type": "string"},
+        "attribute": {"type": "string"},
+        "value": {},
+        "unit": {"$ref": "#/$defs/NStr"},
+        "epistemic_status": {"$ref": "#/$defs/EpistemicStatus"},
+        "evidence_ids": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/EvidenceId"}},
+        "evidence_tier": {"$ref": "#/$defs/EvidenceTier"},
+        "verification_status": {"$ref": "#/$defs/VerificationStatus"},
+        "premises": {"type": "array", "items": {"type": "string"}},
+        "method": {"type": "string"}
+      },
+      "description": "a claim without evidence_ids is not a Finding; it belongs in missing_information"
+    },
+    "GateFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gate_id", "checked", "not_checked", "findings", "evidence_ids"],
+      "properties": {
+        "gate_id": {"$ref": "#/$defs/GateId"},
+        "checked": {"type": "array", "items": {"$ref": "#/$defs/CheckItem"}},
+        "not_checked": {"type": "array", "items": {"$ref": "#/$defs/NotCheckedItem"}},
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/Finding"}},
+        "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+      },
+      "description": "deliberately has no status field; gate status is assigned only by the orchestrator"
+    },
+    "HandoffSuggestion": {
+      "type": "object",
+      "required": ["reason_code", "suggested_role", "question"],
+      "properties": {
+        "reason_code": {"$ref": "#/$defs/HandoffReason"},
+        "suggested_role": {"$ref": "#/$defs/HandoffRole"},
+        "suggested_agent": {"enum": ["discover_assets", "assess_interoperability", "assess_condition", "assess_transfer_authorization", "analyse_procurement", null]},
+        "question": {"type": "string"},
+        "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+      }
+    },
+    "AgentResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task_id", "agent_id", "status", "data_origin", "gate_findings", "payload", "proposed_updates", "handoff_suggestions", "missing_information", "confidence_inputs", "errors", "run_notes"],
+      "properties": {
+        "task_id": {"type": "string"},
+        "agent_id": {"$ref": "#/$defs/AgentRequest/properties/agent_id"},
+        "status": {"enum": ["COMPLETE", "PARTIAL", "FAILED"]},
+        "data_origin": {"$ref": "#/$defs/DataOrigin"},
+        "gate_findings": {"type": "array", "items": {"$ref": "#/$defs/GateFinding"}},
+        "payload": {"type": "object"},
+        "proposed_updates": {"type": "array", "items": {"$ref": "#/$defs/ProposedUpdate"}},
+        "handoff_suggestions": {"type": "array", "items": {"$ref": "#/$defs/HandoffSuggestion"}},
+        "missing_information": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["item", "needed_for"],
+            "properties": {
+              "item": {"type": "string"},
+              "needed_for": {"$ref": "#/$defs/GateId"},
+              "suggested_source": {"$ref": "#/$defs/NStr"}
+            }
+          }
+        },
+        "confidence_inputs": {"type": "array", "items": {"$ref": "#/$defs/ConfidenceInputs"}},
+        "errors": {"type": "array", "items": {"$ref": "#/$defs/ErrorObject"}},
+        "run_notes": {"type": "string", "maxLength": 900}
+      },
+      "allOf": [
+        {"if": {"properties": {"agent_id": {"const": "discover_assets"}}}, "then": {"properties": {"payload": {"$ref": "#/$defs/Agent1Payload"}}}},
+        {"if": {"properties": {"agent_id": {"const": "assess_interoperability"}}}, "then": {"properties": {"payload": {"$ref": "#/$defs/Agent2Payload"}}}},
+        {"if": {"properties": {"agent_id": {"const": "assess_condition"}}}, "then": {"properties": {"payload": {"$ref": "#/$defs/Agent3Payload"}}}},
+        {"if": {"properties": {"agent_id": {"const": "assess_transfer_authorization"}}}, "then": {"properties": {"payload": {"$ref": "#/$defs/Agent4Payload"}}}},
+        {"if": {"properties": {"agent_id": {"const": "analyse_procurement"}}}, "then": {"properties": {"payload": {"$ref": "#/$defs/Agent5Payload"}}}}
+      ]
+    },
+    "Agent1Payload": {
+      "type": "object",
+      "required": ["candidates", "reconciliation_report", "unmatched_leads"],
+      "properties": {
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["identification_status", "existence_status", "availability_status"],
+            "properties": {
+              "equipment_id": {"oneOf": [{"$ref": "#/$defs/EquipmentId"}, {"type": "null"}]},
+              "unresolved_entity_ref": {"$ref": "#/$defs/NStr"},
+              "asset_record_ids": {"type": "array", "items": {"$ref": "#/$defs/RecordId"}},
+              "extracted_attributes": {"type": "array", "items": {"$ref": "#/$defs/Finding"}},
+              "identification_status": {"$ref": "#/$defs/IdentificationStatus"},
+              "identification_basis": {"type": "array", "items": {"type": "string"}},
+              "existence_status": {"$ref": "#/$defs/ExistenceStatus"},
+              "existence_evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}},
+              "availability_status": {"$ref": "#/$defs/AvailabilityStatus"},
+              "availability_evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}},
+              "record_quality_flags": {"type": "array", "items": {"enum": ["DUPLICATE", "INCOMPLETE", "CONTRADICTORY", "STALE_RECORD"]}},
+              "demand_filter_applied": {"type": "object"}
+            },
+            "oneOf": [{"required": ["equipment_id"]}, {"required": ["unresolved_entity_ref"]}]
+          }
+        },
+        "reconciliation_report": {"type": "object"},
+        "unmatched_leads": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "Agent2Payload": {
+      "type": "object",
+      "required": ["requirement_results", "interoperability", "engineering_review_flags", "advisory_checks"],
+      "properties": {
+        "requirement_results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["requirement_item_id", "equipment_id", "tool_result", "evidence_ids"],
+            "properties": {
+              "requirement_item_id": {"$ref": "#/$defs/RecordId"},
+              "equipment_id": {"oneOf": [{"$ref": "#/$defs/EquipmentId"}, {"type": "null"}]},
+              "quotation_id": {"oneOf": [{"$ref": "#/$defs/RecordId"}, {"type": "null"}]},
+              "required": {},
+              "actual": {},
+              "unit": {"$ref": "#/$defs/NStr"},
+              "tool_result": {"enum": ["MATCH", "MISMATCH", "WITHIN_TOLERANCE", "UNCHECKED", "UNVERIFIABLE", "CONFLICTING"]},
+              "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}},
+              "evidence_tier": {"oneOf": [{"$ref": "#/$defs/EvidenceTier"}, {"type": "null"}]},
+              "specificity": {"enum": ["UNIT_LEVEL", "MODEL_LEVEL", null]},
+              "notes": {"$ref": "#/$defs/NStr"}
+            }
+          }
+        },
+        "interoperability": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["interoperability_class"],
+            "properties": {
+              "equipment_id": {"oneOf": [{"$ref": "#/$defs/EquipmentId"}, {"type": "null"}]},
+              "quotation_id": {"oneOf": [{"$ref": "#/$defs/RecordId"}, {"type": "null"}]},
+              "interoperability_class": {"$ref": "#/$defs/InteroperabilityClass"}
+            }
+          }
+        },
+        "engineering_review_flags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["reason", "question"],
+            "properties": {
+              "reason": {"type": "string"},
+              "question": {"type": "string"},
+              "equipment_id": {"oneOf": [{"$ref": "#/$defs/EquipmentId"}, {"type": "null"}]}
+            }
+          }
+        },
+        "advisory_checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["attribute", "why_relevant"],
+            "properties": {"attribute": {"type": "string"}, "why_relevant": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "Agent3Payload": {
+      "type": "object",
+      "required": ["conditions"],
+      "properties": {
+        "conditions": {"type": "array", "items": {"$ref": "#/$defs/EquipmentCondition"}}
+      }
+    },
+    "Agent4Payload": {
+      "type": "object",
+      "required": ["authorizations"],
+      "properties": {
+        "authorizations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["equipment_id", "ownership", "authorization"],
+            "properties": {
+              "equipment_id": {"$ref": "#/$defs/EquipmentId"},
+              "ownership": {"$ref": "#/$defs/OwnershipRecord"},
+              "authorization": {"$ref": "#/$defs/TransferAuthorization"}
+            }
+          }
+        }
+      }
+    },
+    "Agent5Payload": {
+      "type": "object",
+      "required": ["normalised_quotes", "level_matrix", "scope_gaps", "quoted_delivery", "predicted_lead_time", "commercial_risks", "offered_equipment_specs", "missing_quotation_details"],
+      "properties": {
+        "normalised_quotes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["quotation_id", "currency", "normalisation_inputs"],
+            "properties": {
+              "quotation_id": {"$ref": "#/$defs/RecordId"},
+              "currency": {"type": "string"},
+              "normalisation_inputs": {"type": "array", "items": {"type": "object"}},
+              "computation_id": {"$ref": "#/$defs/NStr"},
+              "comparable": {"type": "boolean"}
+            }
+          }
+        },
+        "level_matrix": {"type": "object"},
+        "scope_gaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["quotation_id", "scope_item", "status"],
+            "properties": {
+              "quotation_id": {"$ref": "#/$defs/RecordId"},
+              "scope_item": {"type": "string"},
+              "status": {"enum": ["EXCLUDED", "PARTIAL", "UNCLEAR"]},
+              "adjustment_input_needed": {"type": "string"}
+            }
+          }
+        },
+        "quoted_delivery": {"type": "array", "items": {"$ref": "#/$defs/DeliverySchedule"}},
+        "predicted_lead_time": {
+          "type": ["object", "null"],
+          "properties": {
+            "value": {"type": "number"},
+            "unit": {"const": "WEEKS"},
+            "basis_evidence_ids": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/EvidenceId"}},
+            "null_reason": {"type": "string"}
+          }
+        },
+        "supplier_evidence_summary": {"type": "array", "items": {"type": "object"}},
+        "commercial_risks": {"type": "array", "items": {"type": "string"}},
+        "offered_equipment_specs": {"type": "array", "items": {"$ref": "#/$defs/EquipmentSpecification"}},
+        "missing_quotation_details": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "HandoffReason": {"enum": ["INCOMPLETE_SPEC", "UNVERIFIED_PHYSICAL_AVAILABILITY", "CONFLICTING_OWNERSHIP", "MISSING_TRANSFER_AUTHORIZATION", "UNCLEAR_COMPATIBILITY", "MISSING_TEST_OR_INSPECTION_DOCS", "HIGH_IMPACT_DECISION", "UNRESOLVED_CONTRADICTION", "ENGINEERING_SIGNOFF_REQUIRED", "LEGAL_OR_CONTRACT_INTERPRETATION", "UNRESOLVED_ENTITY", "REQUIREMENT_CONFIRMATION", "QUOTATION_GAP", "AGENT_FAILURE"]},
+    "HandoffRole": {"enum": ["CUSTODIAN", "SITE_ENGINEER", "ELECTRICAL_ENGINEER", "PROJECT_MANAGER", "PROCUREMENT_LEAD", "CONTRACTS_LEGAL", "OWNER_REPRESENTATIVE", "EPC_REPRESENTATIVE", "INSURER_OR_WARRANTY", "DATA_STEWARD"]},
+    "HandoffRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handoff_id", "created_by", "created_at", "reason_code", "required_role", "blocking_gate", "question", "status"],
+      "properties": {
+        "handoff_id": {"$ref": "#/$defs/RecordId"},
+        "created_by": {"enum": ["orchestrator", "discover_assets", "assess_interoperability", "assess_condition", "assess_transfer_authorization", "analyse_procurement", "system"]},
+        "created_at": {"$ref": "#/$defs/Ts"},
+        "reason_code": {"$ref": "#/$defs/HandoffReason"},
+        "required_role": {"$ref": "#/$defs/HandoffRole"},
+        "blocking_gate": {"oneOf": [{"$ref": "#/$defs/GateId"}, {"const": "NONE"}]},
+        "option_ids": {"type": "array", "items": {"type": "string"}},
+        "equipment_ids": {"type": "array", "items": {"$ref": "#/$defs/EquipmentId"}},
+        "question": {"type": "string", "minLength": 10},
+        "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}},
+        "requested_artifact": {"$ref": "#/$defs/NStr"},
+        "priority": {"enum": ["LOW", "NORMAL", "HIGH", "CRITICAL"]},
+        "due_by": {"$ref": "#/$defs/NDate"},
+        "status": {"enum": ["OPEN", "IN_PROGRESS", "RESOLVED", "DECLINED"]},
+        "resolution_note": {"$ref": "#/$defs/NStr"},
+        "resolving_verification_event_id": {"$ref": "#/$defs/NStr"}
+      }
+    },
+    "ErrorObject": {
+      "type": "object",
+      "required": ["error_code", "message", "retryable"],
+      "properties": {
+        "error_code": {"enum": ["VALIDATION_ERROR", "UNKNOWN_ENTITY", "EVIDENCE_UNRESOLVABLE", "TOOL_FAILURE", "TIMEOUT", "AGENT_UNAVAILABLE", "MODEL_OUTPUT_INVALID", "CONFLICT", "RATE_LIMITED", "INTERNAL"]},
+        "message": {"type": "string"},
+        "retryable": {"type": "boolean"},
+        "tool": {"$ref": "#/$defs/NStr"},
+        "field_errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "problem"],
+            "properties": {"path": {"type": "string"}, "problem": {"type": "string"}, "received": {}}
+          }
+        },
+        "what_could_not_be_determined": {"type": "array", "items": {"type": "string"}}
+      },
+      "description": "VALIDATION_ERROR is never retryable with unchanged input; TIMEOUT and AGENT_UNAVAILABLE are retryable once"
+    },
+    "CostScheduleResult": {
+      "type": "object",
+      "required": ["computation_id", "option_id", "status", "inputs", "outputs", "pending_items"],
+      "properties": {
+        "computation_id": {"$ref": "#/$defs/RecordId"},
+        "option_id": {"type": "string"},
+        "status": {"enum": ["COMPLETE", "PARTIAL", "FAILED"]},
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "value", "epistemic_status"],
+            "properties": {
+              "name": {"type": "string"},
+              "value": {},
+              "unit": {"$ref": "#/$defs/NStr"},
+              "epistemic_status": {"$ref": "#/$defs/EpistemicStatus"},
+              "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}}
+            }
+          }
+        },
+        "outputs": {
+          "type": "object",
+          "properties": {
+            "total_cost": {"type": ["number", "null"]},
+            "currency": {"$ref": "#/$defs/NStr"},
+            "cost_breakdown": {"type": "object"},
+            "earliest_on_site_date": {"$ref": "#/$defs/NDate"},
+            "duration_weeks": {"type": ["number", "null"]},
+            "schedule_margin_weeks": {"type": ["number", "null"], "description": "null when required_on_site_date unknown"},
+            "cost_of_waiting_per_week": {"type": ["number", "null"]},
+            "output_status_basis": {"type": "object"},
+            "delta_vs_baseline": {"type": ["object", "null"]}
+          }
+        },
+        "pending_items": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "DimensionAssessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "assessment_state", "confidence", "evidence_ids", "key_findings", "missing_items"],
+      "properties": {
+        "status": {"$ref": "#/$defs/GateStatus"},
+        "assessment_state": {"$ref": "#/$defs/AssessmentState"},
+        "reason_code": {"$ref": "#/$defs/NStr", "description": "mandatory when status is NOT_APPLICABLE; must be one of the matrix reason codes in Part 2 Section 4"},
+        "confidence": {"oneOf": [{"$ref": "#/$defs/ConfidenceResult"}, {"type": "null"}], "description": "null only when NOT_APPLICABLE"},
+        "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}},
+        "key_findings": {"type": "array", "items": {"type": "string"}},
+        "missing_items": {"type": "array", "items": {"type": "string"}}
+      },
+      "allOf": [
+        {"if": {"properties": {"status": {"const": "NOT_APPLICABLE"}}}, "then": {"required": ["reason_code"], "properties": {"reason_code": {"type": "string"}}}}
+      ]
+    },
+    "OptionAssessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["option_id", "option_type", "project_id", "tier", "dimensions"],
+      "properties": {
+        "option_id": {"type": "string"},
+        "option_type": {"$ref": "#/$defs/OptionType"},
+        "equipment_id": {"oneOf": [{"$ref": "#/$defs/EquipmentId"}, {"type": "null"}]},
+        "project_id": {"$ref": "#/$defs/ProjectId"},
+        "supplier_id": {"oneOf": [{"$ref": "#/$defs/SupplierId"}, {"type": "null"}]},
+        "tier": {"enum": ["CLEARED", "CONDITIONAL", "ELIMINATED"]},
+        "elimination_reasons": {"type": "array", "items": {"$ref": "#/$defs/GateId"}},
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["G1_AVAILABILITY", "G2_TECHNICAL", "G3_CONDITION", "G4_AUTHORIZATION", "C_COMMERCIAL"],
+          "properties": {
+            "G1_AVAILABILITY": {"$ref": "#/$defs/DimensionAssessment"},
+            "G2_TECHNICAL": {"$ref": "#/$defs/DimensionAssessment"},
+            "G3_CONDITION": {"$ref": "#/$defs/DimensionAssessment"},
+            "G4_AUTHORIZATION": {"$ref": "#/$defs/DimensionAssessment"},
+            "C_COMMERCIAL": {"$ref": "#/$defs/DimensionAssessment"}
+          }
+        },
+        "cost_schedule": {"oneOf": [{"$ref": "#/$defs/CostScheduleResult"}, {"type": "null"}]}
+      }
+    },
+    "FinalRecommendation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["recommendation_id", "request_id", "generated_at", "decision", "rationale", "option_assessments", "ranked_option_ids", "lowest_cost_option_id", "weakest_dimension", "decision_confidence", "outstanding_risks", "unresolved_contradictions", "required_approvals", "parallel_resolution_plan", "assumptions", "evidence_ids", "data_origins_present", "no_action_authorised"],
+      "properties": {
+        "recommendation_id": {"$ref": "#/$defs/RecordId"},
+        "request_id": {"type": "string"},
+        "generated_at": {"$ref": "#/$defs/Ts"},
+        "decision": {"$ref": "#/$defs/Decision"},
+        "proposed_action": {"oneOf": [{"enum": ["REUSE", "TRANSFER_AND_REUSE", "REFURBISH_AND_REUSE", "PROCURE_NEW"]}, {"type": "null"}], "description": "required (non-null) when decision is REQUEST_HUMAN_APPROVAL"},
+        "recommended_option_id": {"type": ["string", "null"]},
+        "equipment_ids": {"type": "array", "items": {"$ref": "#/$defs/EquipmentId"}},
+        "project_ids": {"type": "array", "items": {"$ref": "#/$defs/ProjectId"}},
+        "supplier_ids": {"type": "array", "items": {"$ref": "#/$defs/SupplierId"}},
+        "rationale": {"type": "string"},
+        "option_assessments": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/OptionAssessment"}},
+        "ranked_option_ids": {"type": "array", "items": {"type": "string"}},
+        "lowest_cost_option_id": {"type": ["string", "null"]},
+        "weakest_dimension": {
+          "type": "object",
+          "required": ["option_id", "gate_id", "band"],
+          "properties": {
+            "option_id": {"type": "string"},
+            "gate_id": {"$ref": "#/$defs/GateId"},
+            "band": {"enum": ["HIGH", "MEDIUM", "LOW", "NOT_COMPUTED"]},
+            "score": {"type": ["number", "null"]}
+          }
+        },
+        "decision_confidence": {
+          "type": "object",
+          "required": ["score", "band", "bounded_by"],
+          "properties": {
+            "score": {"type": ["number", "null"]},
+            "band": {"enum": ["HIGH", "MEDIUM", "LOW", "NOT_COMPUTED"]},
+            "bounded_by": {"type": "string"}
+          }
+        },
+        "cost_implications": {
+          "type": "object",
+          "properties": {
+            "summary": {"type": "string"},
+            "computation_ids": {"type": "array", "items": {"$ref": "#/$defs/RecordId"}},
+            "input_status_breakdown": {"type": "object"}
+          }
+        },
+        "schedule_implications": {
+          "type": "object",
+          "properties": {
+            "summary": {"type": "string"},
+            "computation_ids": {"type": "array", "items": {"$ref": "#/$defs/RecordId"}},
+            "input_status_breakdown": {"type": "object"}
+          }
+        },
+        "outstanding_risks": {"type": "array", "items": {"type": "string"}},
+        "unresolved_contradictions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["conflict_type", "description", "evidence_ids", "handoff_id"],
+            "properties": {
+              "conflict_type": {"enum": ["VALUE", "IDENTITY", "STATUS", "TEMPORAL", "AUTHORITY"]},
+              "description": {"type": "string"},
+              "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}},
+              "handoff_id": {"$ref": "#/$defs/RecordId"}
+            }
+          }
+        },
+        "required_approvals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["role", "authority", "document_needed"],
+            "properties": {
+              "role": {"$ref": "#/$defs/HandoffRole"},
+              "authority": {"type": "string"},
+              "document_needed": {"type": "string"},
+              "blocking_gate": {"$ref": "#/$defs/GateId"}
+            }
+          }
+        },
+        "parallel_resolution_plan": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["handoff_id", "gate_id", "owner_role", "question"],
+            "properties": {
+              "handoff_id": {"$ref": "#/$defs/RecordId"},
+              "gate_id": {"$ref": "#/$defs/GateId"},
+              "owner_role": {"$ref": "#/$defs/HandoffRole"},
+              "question": {"type": "string"},
+              "estimated_time_to_resolve_weeks": {"type": ["number", "null"]}
+            }
+          }
+        },
+        "schedule_protection_advisory": {
+          "type": ["object", "null"],
+          "properties": {
+            "text": {"type": "string"},
+            "computation_id": {"$ref": "#/$defs/RecordId"},
+            "commits_nothing": {"const": true}
+          }
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["statement", "confirmation_needed"],
+            "properties": {"statement": {"type": "string"}, "confirmation_needed": {"type": "boolean"}}
+          }
+        },
+        "handoff_ids": {"type": "array", "items": {"$ref": "#/$defs/RecordId"}},
+        "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}},
+        "data_origins_present": {"type": "array", "items": {"$ref": "#/$defs/DataOrigin"}},
+        "synthetic_data_notice": {"type": ["string", "null"], "description": "required non-null whenever SYNTHETIC is in data_origins_present"},
+        "run_log_id": {"type": "string"},
+        "no_action_authorised": {"const": true}
+      },
+      "allOf": [
+        {"if": {"properties": {"decision": {"const": "REQUEST_HUMAN_APPROVAL"}}}, "then": {"required": ["proposed_action"], "properties": {"proposed_action": {"type": "string"}}}},
+        {"if": {"properties": {"data_origins_present": {"contains": {"const": "SYNTHETIC"}}}}, "then": {"required": ["synthetic_data_notice"], "properties": {"synthetic_data_notice": {"type": "string"}}}}
+      ]
+    },
+    "CompareSpecificationsOutput": {
+      "type": "object",
+      "required": ["results"],
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["requirement_item_id", "result", "reason", "evidence_ids"],
+            "properties": {
+              "requirement_item_id": {"$ref": "#/$defs/RecordId"},
+              "result": {"enum": ["MATCH", "MISMATCH", "WITHIN_TOLERANCE", "UNCHECKED", "UNVERIFIABLE", "CONFLICTING"]},
+              "reason": {"type": "string"},
+              "normalised": {"type": "object", "properties": {"required": {}, "actual": {}, "unit": {"$ref": "#/$defs/NStr"}}},
+              "conversion_notes": {"type": "array", "items": {"type": "string"}},
+              "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/EvidenceId"}},
+              "tier_used": {"oneOf": [{"$ref": "#/$defs/EvidenceTier"}, {"type": "null"}]},
+              "specificity_used": {"enum": ["UNIT_LEVEL", "MODEL_LEVEL", null]},
+              "basis": {"enum": ["MEASURED_OR_NAMEPLATE", "DOCUMENTED_UNIT", "SUPPLIER_CLAIM", null]},
+              "alternates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["value", "evidence_id", "tier"],
+                  "properties": {
+                    "value": {},
+                    "unit": {"$ref": "#/$defs/NStr"},
+                    "evidence_id": {"$ref": "#/$defs/EvidenceId"},
+                    "tier": {"$ref": "#/$defs/EvidenceTier"},
+                    "specificity": {"enum": ["UNIT_LEVEL", "MODEL_LEVEL", null]}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

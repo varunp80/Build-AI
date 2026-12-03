@@ -1,0 +1,9 @@
+{
+  "carrier": "HeavyHaul-SYN",
+  "cost_usd": 21500,
+  "includes": [
+    "rigging"
+  ],
+  "pickup_weeks": 1,
+  "data_origin": "SYNTHETIC"
+}

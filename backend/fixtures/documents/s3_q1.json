@@ -1,0 +1,8 @@
+{
+  "quotation_id": "QUO-S3-1",
+  "supplier_id": "SUP-GENSET-SYN",
+  "currency": "USD",
+  "equipment_price": 485000,
+  "quoted_delivery_weeks": 30,
+  "data_origin": "SYNTHETIC"
+}

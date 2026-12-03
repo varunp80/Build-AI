@@ -1,0 +1,15 @@
+{
+  "equipment_id": "EQ-SE-GEN-0003",
+  "verified_by": "Synthetic Site Engineer E",
+  "verified_at": "2026-11-18T10:30:00Z",
+  "location": "Site E Equipment Yard",
+  "serial_observed": "SN-SE-GEN-0003",
+  "nameplate": {
+    "standby_rating_kva": 2500,
+    "voltage_v": 415,
+    "frequency_hz": 50,
+    "phases": 3,
+    "cooling": "RADIATOR"
+  },
+  "data_origin": "SYNTHETIC"
+}

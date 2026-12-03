@@ -1,0 +1,13 @@
+{
+  "equipment_id": "EQ-SC-MVSG-0007",
+  "verified_by": "Synthetic Site Engineer C",
+  "verified_at": "2026-11-20T10:00:00Z",
+  "location": "Site C Store 1",
+  "serial_observed": "SN-SC-MVSG-0007",
+  "nameplate": {
+    "rated_voltage_kv": 11,
+    "rated_busbar_current_a": 3150,
+    "frequency_hz": 50
+  },
+  "data_origin": "SYNTHETIC"
+}

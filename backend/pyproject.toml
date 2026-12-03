@@ -1,0 +1,10 @@
+[project]
+name = "buildcycle-backend"
+version = "1.1.0"
+description = "BuildCycle Multi-Agent Equipment Reuse & Procurement Intelligence Backend (Developer 1 Data & Evidence Layer)"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"

@@ -1,0 +1,2 @@
+asset_record_id,equipment_id,manufacturer,model,serial_number,recorded_status,recorded_location,recorded_project_id
+AR-S3-001,EQ-SE-GEN-0003,GenPower-SYN,GP-2500,SN-SE-GEN-0003,SURPLUS,Site E Equipment Yard,PRJ-SITE-E
