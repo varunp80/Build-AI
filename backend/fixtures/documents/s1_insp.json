@@ -1,0 +1,13 @@
+{
+  "equipment_id": "EQ-SB-MVSG-0001",
+  "inspection_type": "PRE_REUSE",
+  "inspector": "Synthetic Electrical Inspector",
+  "inspected_at": "2026-11-25T14:00:00Z",
+  "defects": [
+    "Surface corrosion, panels 4 and 5",
+    "Operating mechanism lubrication overdue, three breakers",
+    "Low insulation resistance, bus section 2"
+  ],
+  "result": "CONDITIONAL",
+  "data_origin": "SYNTHETIC"
+}

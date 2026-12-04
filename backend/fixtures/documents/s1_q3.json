@@ -1,0 +1,11 @@
+{
+  "quotation_id": "QUO-S1-3",
+  "supplier_id": "SUP-GAMMA-SYN",
+  "currency": "USD",
+  "equipment_price": 1310000,
+  "quoted_delivery_weeks": 38,
+  "exclusions": [
+    "taxes"
+  ],
+  "data_origin": "SYNTHETIC"
+}

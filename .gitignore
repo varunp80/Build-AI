@@ -1,0 +1,28 @@
+node_modules/
+dist/
+
+# Python environments
+.venv/
+venv/
+backend/.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Generated database files
+backend/data/*.db
+backend/data/*.db-*
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# Logs
+*.log

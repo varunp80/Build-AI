@@ -1,0 +1,9 @@
+{
+  "equipment_id": "EQ-SE-GEN-0003",
+  "inspection_type": "PRE_REUSE",
+  "inspector": "Synthetic Mechanical Inspector E",
+  "inspected_at": "2026-11-19T09:00:00Z",
+  "defects": [],
+  "result": "PASS",
+  "data_origin": "SYNTHETIC"
+}

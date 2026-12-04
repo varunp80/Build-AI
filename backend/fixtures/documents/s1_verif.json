@@ -1,0 +1,13 @@
+{
+  "equipment_id": "EQ-SB-MVSG-0001",
+  "verified_by": "Synthetic Site Engineer B",
+  "verified_at": "2026-11-24T11:30:00Z",
+  "location": "Site B yard store 2",
+  "serial_observed": "SN-SB-MVSG-0001",
+  "nameplate": {
+    "rated_voltage_kv": 11,
+    "rated_busbar_current_a": 3150,
+    "frequency_hz": 50
+  },
+  "data_origin": "SYNTHETIC"
+}

@@ -1,0 +1,14 @@
+{
+  "supplier_id": "SUP-MFRSVC-SYN",
+  "equipment_id": "EQ-SB-MVSG-0001",
+  "scope": "Clean and repaint panels 4 and 5, service breaker mechanisms, clean bus section 2",
+  "required_retest": [
+    "insulation resistance",
+    "partial discharge",
+    "mechanical operation"
+  ],
+  "cost_usd": 38000,
+  "duration_weeks": 3,
+  "valid_until": "2027-01-31",
+  "data_origin": "SYNTHETIC"
+}

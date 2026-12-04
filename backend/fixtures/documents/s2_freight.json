@@ -1,0 +1,10 @@
+{
+  "carrier": "Carrier-SYN",
+  "cost_usd": 13000,
+  "includes": [
+    "rigging",
+    "transit_insurance"
+  ],
+  "transit_working_days": 10,
+  "data_origin": "SYNTHETIC"
+}

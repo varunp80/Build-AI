@@ -1,0 +1,2 @@
+asset_record_id,equipment_id,manufacturer,model,serial_number,incomer_rating_a,recorded_status,recorded_location,recorded_project_id
+AR-S2-001,EQ-SC-MVSG-0007,SwitchGear-SYN,SG11-3150,SN-SC-MVSG-0007,3150,SURPLUS,Site C Store 1,PRJ-SITE-C

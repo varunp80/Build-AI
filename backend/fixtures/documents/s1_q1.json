@@ -1,0 +1,13 @@
+{
+  "quotation_id": "QUO-S1-1",
+  "supplier_id": "SUP-ALPHA-SYN",
+  "currency": "USD",
+  "equipment_price": 1240000,
+  "quoted_delivery_weeks": 40,
+  "exclusions": [
+    "taxes",
+    "freight",
+    "installation"
+  ],
+  "data_origin": "SYNTHETIC"
+}
