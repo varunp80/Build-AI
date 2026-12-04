@@ -1,0 +1,19 @@
+[project]
+name = "buildcycle-dev2"
+version = "0.1.0"
+description = "BuildCycle Dev 2: specialist agents, LLM adapter, MCP dispatcher"
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic>=2.7",
+  "jsonschema>=4.22",
+  "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+asyncio_default_fixture_loop_scope = "function"
