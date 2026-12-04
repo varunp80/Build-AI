@@ -1,0 +1,203 @@
+{
+  "7c9cb024f76aa342e17a63a3ecd329c8d1036c5e7f516ddb899b3910134b2f41": {
+    "agent_id": "analyse_procurement",
+    "confidence_inputs": [
+      {
+        "agent_failed": false,
+        "determination_mode": "STATUS_PASS",
+        "disagreeing_records": 0,
+        "gate_id": "C_COMMERCIAL",
+        "has_t1_verification": false,
+        "has_unit_level_evidence": false,
+        "independent_agreeing_records": 1,
+        "items": [
+          {
+            "best_evidence": null,
+            "checked": false,
+            "item_id": "CHK-QUO-001-VALIDITY",
+            "mandatory": true
+          }
+        ],
+        "technical_uncertainty_flags": [],
+        "unresolved_conflict": false
+      }
+    ],
+    "data_origin": "SYNTHETIC",
+    "errors": [],
+    "gate_findings": [
+      {
+        "checked": [
+          {
+            "check_id": "CHK-QUO-001-VALIDITY",
+            "description": "Quotation validity recorded",
+            "mandatory": true,
+            "result_ref": null
+          },
+          {
+            "check_id": "CHK-C-CURRENCY",
+            "description": "Quotation currency stated",
+            "mandatory": true,
+            "result_ref": null
+          },
+          {
+            "check_id": "CHK-C-FREIGHT",
+            "description": "Freight/incoterm stated",
+            "mandatory": true,
+            "result_ref": null
+          },
+          {
+            "check_id": "CHK-C-TAXES",
+            "description": "Taxes/duties stated",
+            "mandatory": true,
+            "result_ref": null
+          },
+          {
+            "check_id": "CHK-C-DELIVERY",
+            "description": "Quoted delivery stated",
+            "mandatory": true,
+            "result_ref": null
+          },
+          {
+            "check_id": "CHK-C-VALIDITY",
+            "description": "Quotation validity stated",
+            "mandatory": true,
+            "result_ref": null
+          },
+          {
+            "check_id": "CHK-C-WARRANTY",
+            "description": "Warranty terms stated",
+            "mandatory": true,
+            "result_ref": null
+          }
+        ],
+        "evidence_ids": [
+          "EV-1F9C64A9D1CD"
+        ],
+        "findings": [],
+        "gate_id": "C_COMMERCIAL",
+        "not_checked": []
+      }
+    ],
+    "handoff_suggestions": [
+      {
+        "evidence_ids": [],
+        "question": "Single-source quotation; obtain additional competitive bids before a procurement commitment.",
+        "reason_code": "HIGH_IMPACT_DECISION",
+        "suggested_agent": null,
+        "suggested_role": "PROCUREMENT_LEAD"
+      }
+    ],
+    "missing_information": [],
+    "payload": {
+      "commercial_risks": [
+        "QUO-001: delivery commitment has no stated remedy or liquidated damages."
+      ],
+      "level_matrix": {
+        "common_scope_items": [
+          "Transformer"
+        ],
+        "quotations": {
+          "QUO-001": {
+            "Transformer": {
+              "evidence_ids": [
+                "EV-1F9C64A9D1CD"
+              ],
+              "status": "INCLUDED"
+            }
+          }
+        }
+      },
+      "missing_quotation_details": [],
+      "normalised_quotes": [
+        {
+          "comparable": true,
+          "computation_id": "CMP-QUO001-20261201",
+          "currency": "USD",
+          "normalisation_inputs": [
+            {
+              "category": "EQUIPMENT",
+              "epistemic_status": "EXTRACTED",
+              "evidence_ids": [
+                "EV-1F9C64A9D1CD"
+              ],
+              "name": "Transformer",
+              "unit": "USD",
+              "value": 100000.0
+            },
+            {
+              "category": "FREIGHT",
+              "epistemic_status": "EXTRACTED",
+              "evidence_ids": [
+                "EV-1F9C64A9D1CD"
+              ],
+              "name": "Freight",
+              "unit": "USD",
+              "value": 5000.0
+            },
+            {
+              "category": "TAXES_DUTIES",
+              "epistemic_status": "EXTRACTED",
+              "evidence_ids": [
+                "EV-1F9C64A9D1CD"
+              ],
+              "name": "Taxes Duties",
+              "unit": "USD",
+              "value": 8000.0
+            }
+          ],
+          "quotation_id": "QUO-001"
+        }
+      ],
+      "offered_equipment_specs": [],
+      "predicted_lead_time": {
+        "basis_evidence_ids": [],
+        "null_reason": "no documented delivery history in the store",
+        "unit": "WEEKS",
+        "value": null
+      },
+      "quoted_delivery": [
+        {
+          "delivery_schedule_id": "DEL-QUO-001",
+          "dependencies_flagged": [],
+          "evidence_ids": [
+            "EV-1F9C64A9D1CD"
+          ],
+          "milestones": [],
+          "predicted_lead_time": null,
+          "quotation_id": "QUO-001",
+          "quoted_delivery": {
+            "as_written": "6 weeks from PO",
+            "evidence_ids": [
+              "EV-1F9C64A9D1CD"
+            ],
+            "starting_event": "PURCHASE_ORDER",
+            "unit": "WEEKS",
+            "value": 6
+          }
+        }
+      ],
+      "scope_gaps": [],
+      "supplier_evidence_summary": [
+        {
+          "evidence": {
+            "capacity_statements": true,
+            "certifications": true,
+            "financial_statements": true,
+            "prior_records": true,
+            "references": true
+          },
+          "evidence_ids": [
+            "EV-2C8EB55BB2FC"
+          ],
+          "name": "Supplier One",
+          "note": "Only stored supplier evidence is reported; no reputation or market position is inferred.",
+          "supplier_id": "SUP-001"
+        }
+      ]
+    },
+    "proposed_updates": [],
+    "run_notes": "Analysed 1 quotation(s). Totals come only from compute_cost_schedule; quoted delivery is kept separate from any evidence-based lead time. No procurement-vs-reuse comparison.",
+    "status": "COMPLETE",
+    "task_id": "11111111-1111-1111-1111-111111111111"
+  }
+}
