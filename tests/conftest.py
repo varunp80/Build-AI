@@ -1,13 +1,22 @@
-"""Shared offline fixtures for Dev 2 tests.
+"""Shared test configuration and fixtures for BuildCycle.
 
-Every test runs against the in-memory reference store with synthetic documents.
-No network, model or external service is used.  Evidence ids are produced by the
-store itself (never hand-written) so ``validate_evidence`` hash checks are real.
+Combines Dev 2 offline fixtures (in-memory store, synthetic documents) with
+Dev 3 path configuration for deterministic tool tests.
 """
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import pytest
 
+# Add src and backend to path for all tests
+src_path = Path(__file__).parent.parent / "src"
+backend_path = Path(__file__).parent.parent / "backend"
+sys.path.insert(0, str(src_path))
+sys.path.insert(0, str(backend_path))
+
+# Dev 2 fixtures
 from buildcycle.mcp_server.dispatcher import Dispatcher
 from buildcycle.mcp_server.registry import register_dev2_tools
 from buildcycle.store.documents import Document
@@ -15,6 +24,7 @@ from buildcycle.store.memory import InMemoryStore
 
 
 class Env:
+    """Test environment with store and dispatcher for Dev 2 agent tests."""
     def __init__(self, store: InMemoryStore, dispatcher: Dispatcher):
         self.store = store
         self.dispatcher = dispatcher
@@ -43,6 +53,7 @@ def _attr(value, evidence_ids, *, unit=None, tier_status="UNVERIFIED", epistemic
 
 
 def build_env(*, with_condition: bool = True) -> Env:
+    """Build a complete test environment with synthetic equipment data."""
     store = InMemoryStore()
 
     # --- documents -----------------------------------------------------------
@@ -381,10 +392,18 @@ def build_env(*, with_condition: bool = True) -> Env:
 
 @pytest.fixture
 def env() -> Env:
+    """Dev 2 test environment with populated in-memory store."""
     return build_env()
 
 
+@pytest.fixture
+def env_no_condition() -> Env:
+    """Test environment without condition records."""
+    return build_env(with_condition=False)
+
+
 def request(agent_id: str, **overrides):
+    """Build a valid AgentRequest for the given agent."""
     base = {
         "task_id": "11111111-1111-1111-1111-111111111111",
         "correlation_id": "22222222-2222-2222-2222-222222222222",
@@ -403,3 +422,24 @@ def request(agent_id: str, **overrides):
     }
     base.update(overrides)
     return base
+
+
+# Dev 3 deterministic tool fixtures
+@pytest.fixture
+def deterministic_store():
+    """In-memory store for deterministic tool tests."""
+    from buildcycle.store.memory import InMemoryStore
+    return InMemoryStore()
+
+
+# Pytest configuration
+pytest_plugins = []
+
+
+def pytest_configure(config):
+    """Register custom markers."""
+    config.addinivalue_line("markers", "dev1: Dev 1 database/store tests")
+    config.addinivalue_line("markers", "dev2: Dev 2 agent/MCP tests")
+    config.addinivalue_line("markers", "dev3: Dev 3 deterministic/kernel tests")
+    config.addinivalue_line("markers", "integration: Full integration tests")
+    config.addinivalue_line("markers", "slow: Slow tests")

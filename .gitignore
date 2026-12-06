@@ -7,6 +7,7 @@ dist/
 __pycache__/
 *.py[cod]
 *.pyd
+*.egg-info/
 
 # Python environments
 .venv/
