@@ -412,3 +412,35 @@ def test_complete_e2e_lifecycle_and_restart_persistence(tmp_path, monkeypatch):
         assert pb_after["name"] == "Phase 8 Project B"
         recs_after = client2.get("/api/v1/recommendations").json()["recommendations"]
         assert any(r["id"] == rec_id and r["status"] == "approved" for r in recs_after)
+
+
+def test_production_cors_and_root_health_endpoints(tmp_path, monkeypatch):
+    """Verify root/health endpoints and CORS headers for production Vercel origins."""
+    db_path = tmp_path / "workspace_cors.db"
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BUILDCYCLE_SEED_WORKSPACE", "true")
+    vercel_origin = "https://buildcycle-ai3-6fxfuzgeu-build-ai6.vercel.app"
+
+    with TestClient(app) as client:
+        root_resp = client.get("/")
+        assert root_resp.status_code == 200
+        assert root_resp.json()["status"] == "healthy"
+
+        health_resp = client.get("/health")
+        assert health_resp.status_code == 200
+        assert health_resp.json()["status"] == "healthy"
+
+        preflight = client.options(
+            "/api/v1/workspace/bootstrap",
+            headers={
+                "Origin": vercel_origin,
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers.get("access-control-allow-origin") == vercel_origin
+        assert preflight.headers.get("access-control-allow-credentials") == "true"
+
+        actual = client.get("/api/v1/workspace/bootstrap", headers={"Origin": vercel_origin})
+        assert actual.status_code == 200
+        assert actual.headers.get("access-control-allow-origin") == vercel_origin

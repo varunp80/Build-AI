@@ -3,12 +3,21 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import date
+import logging
 import os
 from pathlib import Path
+import sys
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+for _path in (_REPO_ROOT / "src", _REPO_ROOT, _REPO_ROOT / "backend"):
+    if _path.exists() and str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, model_validator
+
+logger = logging.getLogger("buildcycle.api")
 
 from buildcycle.models import (
     FinalRecommendation,
@@ -76,12 +85,24 @@ def _default_db_path() -> str:
     return str(default_path)
 
 
-def _cors_origins() -> list[str]:
-    raw = os.getenv(
-        "BUILDCYCLE_CORS_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
-    )
-    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+_DEFAULT_CORS_ORIGINS = (
+    "http://localhost:5173,"
+    "http://127.0.0.1:5173,"
+    "http://localhost:4173,"
+    "http://127.0.0.1:4173,"
+    "https://buildcycle-ai3-6fxfuzgeu-build-ai6.vercel.app"
+)
+
+
+def _cors_config() -> tuple[list[str], str | None]:
+    raw = os.getenv("BUILDCYCLE_CORS_ORIGINS") or os.getenv("CORS_ALLOW_ORIGINS") or _DEFAULT_CORS_ORIGINS
+    origins = [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    origin_regex = os.getenv("BUILDCYCLE_CORS_ORIGIN_REGEX", r"^https://.*\.vercel\.app$").strip() or None
+    if "*" in origins:
+        # Echo exact Origin header when credentials are enabled rather than emitting wildcard '*'.
+        origins = []
+        origin_regex = ".*"
+    return origins, origin_regex
 
 
 @asynccontextmanager
@@ -100,6 +121,7 @@ async def lifespan(app: FastAPI):
         ensure_workspace_seeded(invoker.raw_store.conn, invoker.raw_store)
     app.state.db_path = db_path
     orchestrator = Orchestrator(invoker)
+    logger.info("BuildCycle API initialized (db_path=%s)", db_path)
     yield
     invoker.close()
 
@@ -111,9 +133,11 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+_allow_origins, _allow_origin_regex = _cors_config()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_cors_origins(),
+    allow_origins=_allow_origins,
+    allow_origin_regex=_allow_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -333,6 +357,16 @@ async def get_confidence_policy():
     }
 
 
+@app.get("/")
+async def root_status():
+    return {
+        "status": "healthy",
+        "service": "buildcycle-api",
+        "health": "/api/v1/health",
+        "docs": "/docs",
+    }
+
+
 @app.get("/api/v1/health")
 @app.get("/health")
 async def health_check():
@@ -346,4 +380,5 @@ async def health_check():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    port = int(os.getenv("PORT", "8000"))
+    uvicorn.run(app, host="0.0.0.0", port=port)

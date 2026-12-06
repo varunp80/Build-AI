@@ -284,6 +284,27 @@ python -m pytest backend/tests/ -q          # Database/store tests
 - Synthetic data clearly labelled
 - AI never autonomously purchases, transfers, or certifies equipment
 
+## Deployment
+
+### Render Backend
+- **Root directory:** `.`
+- **Build command:** `pip install -r requirements.txt`
+- **Start command:** `uvicorn src.buildcycle.api.main:app --host 0.0.0.0 --port $PORT`
+- **Health check path:** `/api/v1/health`
+- **CORS environment variables:**
+  - `BUILDCYCLE_CORS_ORIGINS`: Comma-separated list of allowed browser origins. Include your production Vercel URL (for example, `https://<your-vercel-app>.vercel.app`, with no trailing slash) alongside any local origins.
+  - `BUILDCYCLE_CORS_ORIGIN_REGEX`: Regular expression for dynamic preview domains (defaults to `^https://.*\.vercel\.app$`).
+
+### Vercel Frontend
+- **Root directory:** `frontend`
+- **Build command:** `npm run build`
+- **Output directory:** `dist`
+- **Environment variables:**
+  - `VITE_API_BASE_URL=https://<actual-render-service>.onrender.com`
+  - `VITE_USE_MOCK=false`
+- **Important:** Vite embeds `VITE_*` environment variables at build time, so you must trigger a new Vercel deployment after adding or changing them.
+- **SPA routing:** `frontend/vercel.json` configures rewrites to `/index.html` so direct client-side routes do not return 404.
+
 ---
 
 *Integrated from three independent implementations: Dev 1 (Data Layer), Dev 2 (Agent/MCP Layer), Dev 3 (Decision Engine/API Layer).*

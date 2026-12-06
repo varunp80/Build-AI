@@ -4,6 +4,7 @@ import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 import ToastHost from './ToastHost';
 import { useApp } from '../context/AppContext';
+import { API_BASE_URL } from '../services/api';
 
 const COLLAPSE_KEY = 'buildcycle.sidebar.collapsed';
 
@@ -44,7 +45,7 @@ export default function AppLayout() {
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
               <div>
                 <p className="font-bold">FastAPI backend unreachable</p>
-                <p className="text-[11px] text-red-700">{apiError}. Ensure uvicorn is running on {import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'}.</p>
+                <p className="text-[11px] text-red-700">{apiError}. Configured API URL: {API_BASE_URL}.</p>
               </div>
               <button
                 type="button"

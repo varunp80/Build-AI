@@ -1,11 +1,18 @@
 import axios from 'axios';
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+const rawApiUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
+export const API_BASE_URL = (rawApiUrl || 'http://localhost:8000').replace(/\/+$/, '');
 export const USE_MOCK = (import.meta.env.VITE_USE_MOCK ?? 'false') === 'true';
+
+const isBrowserNonLocalhost =
+  typeof window !== 'undefined' &&
+  !['localhost', '127.0.0.1', ''].includes(window.location.hostname);
+export const IS_LOCALHOST_API_IN_PROD =
+  isBrowserNonLocalhost && /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(API_BASE_URL);
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 30000,
+  timeout: 60000,
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -27,9 +34,12 @@ apiClient.interceptors.response.use(
       detailMessage ||
       error.response?.data?.message ||
       (error.code === 'ECONNABORTED'
-        ? 'Request timed out waiting for FastAPI backend'
+        ? `Request timed out waiting for FastAPI backend (${API_BASE_URL})`
+        : !error.response
+        ? `Network/CORS error reaching FastAPI backend (${API_BASE_URL})`
         : error.message) ||
       'Backend request failed';
+    console.error('[BuildCycle API]', error.config?.method?.toUpperCase(), error.config?.url, message, error);
     const normalized = new Error(message);
     normalized.status = error.response?.status ?? null;
     normalized.detail = rawDetail ?? null;

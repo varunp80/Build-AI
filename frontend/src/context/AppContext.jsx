@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { defaultSettings, demoUser, notifications as initialNotifications } from '../data/mockData';
-import { api } from '../services/api';
+import { api, API_BASE_URL, IS_LOCALHOST_API_IN_PROD } from '../services/api';
 
 const PREFS_KEY = 'buildcycle.ui.prefs.v1';
 
@@ -124,8 +124,14 @@ export function AppProvider({ children }) {
     try {
       const [bootRes, wasteRes, supRes] = await Promise.all([
         api.workspace.bootstrap(),
-        api.waste.analyse().catch(() => ({ data: { records: [] } })),
-        api.suppliers.list().catch(() => ({ data: { equipmentQuotations: [] } })),
+        api.waste.analyse().catch((err) => {
+          console.error('[BuildCycle] Failed to load waste analysis:', err);
+          return { data: { records: [] } };
+        }),
+        api.suppliers.list().catch((err) => {
+          console.error('[BuildCycle] Failed to load suppliers:', err);
+          return { data: { equipmentQuotations: [] } };
+        }),
       ]);
       hydrateFromBootstrap(bootRes.data);
       setWasteRecords(wasteRes.data?.records || []);
@@ -134,10 +140,14 @@ export function AppProvider({ children }) {
       setApiError(null);
       return bootRes.data;
     } catch (err) {
+      const configHint = IS_LOCALHOST_API_IN_PROD
+        ? `Frontend is pointing to ${API_BASE_URL} in production. Set VITE_API_BASE_URL to your Render backend URL and redeploy.`
+        : err.message || 'Unable to reach BuildCycle FastAPI backend';
+      console.error('[BuildCycle] Workspace bootstrap failed:', configHint, err);
       setBackendConnected(false);
-      setApiError(err.message || 'Unable to reach BuildCycle FastAPI backend');
+      setApiError(configHint);
       if (!silent) {
-        addToast('error', 'Backend connection failed', err.message || 'FastAPI API unreachable.');
+        addToast('error', 'Backend connection failed', configHint);
       }
       throw err;
     } finally {
@@ -146,7 +156,9 @@ export function AppProvider({ children }) {
   }, [addToast, hydrateFromBootstrap]);
 
   useEffect(() => {
-    refreshWorkspace().catch(() => {});
+    refreshWorkspace().catch((err) => {
+      console.error('[BuildCycle] Initial workspace connection failed:', err?.message || err);
+    });
   }, [refreshWorkspace]);
 
   const createProject = useCallback(async (payload) => {

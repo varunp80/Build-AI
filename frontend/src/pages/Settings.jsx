@@ -49,7 +49,7 @@ function Toggle({ checked, onChange, label, description }) {
 }
 
 export default function Settings() {
-  const { settings, user, updateSettings, resetDemoData, backendConnected, dbPath, projects } = useApp();
+  const { settings, user, updateSettings, resetDemoData, backendConnected, apiError, dbPath, projects } = useApp();
   const [tab, setTab] = useState('profile');
   const [profile, setProfile] = useState({ ...settings.profile, location: user.location || '' });
   const [company, setCompany] = useState({ ...settings.company });
@@ -329,6 +329,9 @@ export default function Settings() {
                     <div className="mt-1 flex items-center gap-2">
                       <Badge tone={backendConnected ? 'success' : 'danger'} dot>{backendConnected ? 'Connected · SQLite Active' : 'Disconnected'}</Badge>
                     </div>
+                    {!backendConnected && apiError && (
+                      <p className="mt-1 break-words text-[10px] text-red-600">{apiError}</p>
+                    )}
                   </div>
                 </div>
                 <div className="mt-4 rounded-xl bg-slate-50 p-4">

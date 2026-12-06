@@ -363,12 +363,12 @@ export default function HistoricalIntelligence() {
           <div className="p-5 sm:p-6">
             {loading && (
               <div className="rounded-xl border border-dashed border-blue-200 bg-blue-50/30 py-4">
-                <LoadingState label={analysisStages[stage]} description="This is a simulated frontend analysis using deterministic demo calculations." />
+                <LoadingState label={analysisStages[stage]} description="Running historical baseline analysis against the FastAPI + SQLite backend." />
                 <div className="mx-auto max-w-md px-8">
                   <div className="progress-track"><div className="progress-fill" style={{ width: `${((stage + 1) / analysisStages.length) * 100}%`, background: '#2563EB' }} /></div>
                   <div className="mt-2 flex justify-between text-[10px] text-slate-400">
                     <span>Step {stage + 1} of {analysisStages.length}</span>
-                    <span>DEMO MODE</span>
+                    <span>{backendConnected ? 'FASTAPI + SQLITE' : 'CONNECTING'}</span>
                   </div>
                 </div>
               </div>
