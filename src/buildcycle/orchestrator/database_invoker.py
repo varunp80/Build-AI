@@ -5,7 +5,13 @@ to the SQLite database via the Dev 1 canonical store facade.
 """
 from __future__ import annotations
 
+from pathlib import Path
+import sys
 from typing import Any
+
+_BACKEND_DIR = Path(__file__).resolve().parents[3] / "backend"
+if _BACKEND_DIR.exists() and str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
 
 from backend.app.store.services.store_service import BuildCycleStore
 from buildcycle.deterministic import (

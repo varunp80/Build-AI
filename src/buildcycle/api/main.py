@@ -6,7 +6,7 @@ from datetime import date
 import os
 
 from fastapi import FastAPI, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from buildcycle.models import (
     FinalRecommendation,
@@ -23,6 +23,27 @@ class OrchestrateRequest(BaseModel):
     evidence_scope: list[str] = []
     policy_overrides: dict = {}
     idempotency_key: str | None = None
+    required_on_site_date: date | None = None
+    decision_by_date: date | None = None
+    as_of_date: date | None = None
+    priority: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_dates(self) -> OrchestrateRequest:
+        anchor = self.as_of_date or date.today()
+        if self.decision_by_date is not None and self.decision_by_date < anchor:
+            raise ValueError(f"decision_by_date ({self.decision_by_date}) cannot be earlier than as_of_date ({anchor})")
+        if self.required_on_site_date is not None and self.required_on_site_date < anchor:
+            raise ValueError(f"required_on_site_date ({self.required_on_site_date}) cannot be earlier than as_of_date ({anchor})")
+        if (
+            self.decision_by_date is not None
+            and self.required_on_site_date is not None
+            and self.decision_by_date > self.required_on_site_date
+        ):
+            raise ValueError(
+                f"decision_by_date ({self.decision_by_date}) cannot be after required_on_site_date ({self.required_on_site_date})"
+            )
+        return self
 
 
 class OrchestrateResponse(BaseModel):
@@ -31,6 +52,12 @@ class OrchestrateResponse(BaseModel):
 
 # Global orchestrator instance
 orchestrator: Orchestrator | None = None
+
+
+def _require_orchestrator() -> Orchestrator:
+    if not orchestrator:
+        raise HTTPException(503, "Orchestrator not initialized")
+    return orchestrator
 
 
 @asynccontextmanager
@@ -57,21 +84,20 @@ app = FastAPI(
 @app.post("/api/v1/equipment/decide", response_model=OrchestrateResponse)
 async def orchestrate_decision(request: OrchestrateRequest):
     """Main endpoint: run full orchestration and return recommendation."""
-    if not orchestrator:
-        raise HTTPException(503, "Orchestrator not initialized")
+    orch = _require_orchestrator()
 
-    input_data = request.model_dump()
+    input_data = request.model_dump(mode="json")
     if not input_data.get("idempotency_key"):
         input_data["idempotency_key"] = f"api-{request.receiving_project_id}-{date.today().isoformat()}"
 
-    recommendation = orchestrator.run(input_data)
+    recommendation = orch.run(input_data)
     return OrchestrateResponse(recommendation=recommendation)
 
 
 @app.get("/api/v1/projects/{project_id}")
 async def get_project(project_id: str):
     """Get project details."""
-    result = orchestrator.invoke("get_record", {
+    result = _require_orchestrator().invoke("get_record", {
         "entity_type": "Project",
         "entity_id": project_id
     })
@@ -83,7 +109,7 @@ async def get_project(project_id: str):
 @app.get("/api/v1/projects/{project_id}/requirements")
 async def get_project_requirements(project_id: str):
     """Get requirements for a project."""
-    result = orchestrator.invoke("search_records", {
+    result = _require_orchestrator().invoke("search_records", {
         "entity_type": "ProjectRequirement",
         "filters": {"project_id": project_id}
     })
@@ -93,7 +119,7 @@ async def get_project_requirements(project_id: str):
 @app.get("/api/v1/equipment/{equipment_id}")
 async def get_equipment(equipment_id: str):
     """Get equipment details."""
-    result = orchestrator.invoke("get_record", {
+    result = _require_orchestrator().invoke("get_record", {
         "entity_type": "Equipment",
         "entity_id": equipment_id
     })
@@ -105,7 +131,7 @@ async def get_equipment(equipment_id: str):
 @app.get("/api/v1/equipment/{equipment_id}/availability")
 async def get_equipment_availability(equipment_id: str, as_of: str | None = None):
     """Get equipment availability."""
-    result = orchestrator.invoke("search_records", {
+    result = _require_orchestrator().invoke("search_records", {
         "entity_type": "EquipmentAvailability",
         "filters": {"equipment_id": equipment_id}
     })
@@ -115,7 +141,7 @@ async def get_equipment_availability(equipment_id: str, as_of: str | None = None
 @app.get("/api/v1/equipment/{equipment_id}/condition")
 async def get_equipment_condition(equipment_id: str):
     """Get equipment condition."""
-    result = orchestrator.invoke("search_records", {
+    result = _require_orchestrator().invoke("search_records", {
         "entity_type": "EquipmentCondition",
         "filters": {"equipment_id": equipment_id}
     })
@@ -125,19 +151,24 @@ async def get_equipment_condition(equipment_id: str):
 @app.get("/api/v1/equipment/{equipment_id}/ownership")
 async def get_equipment_ownership(equipment_id: str):
     """Get equipment ownership."""
-    result = orchestrator.invoke("get_record", {
+    result = _require_orchestrator().invoke("search_records", {
         "entity_type": "OwnershipRecord",
-        "entity_id": equipment_id
+        "filters": {"equipment_id": equipment_id},
     })
-    if "error_code" in result:
-        raise HTTPException(404, result["message"])
-    return result
+    records = result.get("records", []) if isinstance(result, dict) else []
+    if not records:
+        raise HTTPException(404, f"OwnershipRecord for '{equipment_id}' not found")
+    return {
+        "record_version": records[0].get("record_version", 1),
+        "record": records[0],
+        "records": records,
+    }
 
 
 @app.get("/api/v1/equipment/{equipment_id}/authorization")
 async def get_transfer_authorization(equipment_id: str, to_project: str):
     """Get transfer authorization."""
-    result = orchestrator.invoke("search_records", {
+    result = _require_orchestrator().invoke("search_records", {
         "entity_type": "TransferAuthorization",
         "filters": {"equipment_id": equipment_id, "to_project_id": to_project}
     })
@@ -156,7 +187,7 @@ async def get_quotations(
     if requirement_id:
         filters["requirement_id"] = requirement_id
 
-    result = orchestrator.invoke("search_records", {
+    result = _require_orchestrator().invoke("search_records", {
         "entity_type": "SupplierQuotation",
         "filters": filters
     })
@@ -170,21 +201,32 @@ async def search_evidence(
     limit: int = 20
 ):
     """Search evidence passages."""
+    orch = _require_orchestrator()
     if not document_ids and not query:
         raise HTTPException(400, "document_ids or query required")
 
-    result = orchestrator.invoke("search_passages", {
-        "document_ids": document_ids,
+    doc_ids = list(document_ids)
+    if not doc_ids and hasattr(orch.invoke, "raw_store"):
+        rows = orch.invoke.raw_store.conn.execute("SELECT document_id FROM documents ORDER BY document_id LIMIT 100").fetchall()
+        doc_ids = [r[0] for r in rows]
+    if not doc_ids:
+        return {"passages": []}
+
+    result = orch.invoke("search_passages", {
+        "document_ids": doc_ids,
         "query": query or "",
         "limit": limit
     })
+    if isinstance(result, dict) and "error_code" in result:
+        status = 404 if result["error_code"] == "UNKNOWN_ENTITY" else 400
+        raise HTTPException(status, result.get("message", "Evidence search failed"))
     return result
 
 
 @app.get("/api/v1/evidence/{evidence_id}")
 async def get_evidence(evidence_id: str):
     """Get single evidence record."""
-    result = orchestrator.invoke("get_record", {
+    result = _require_orchestrator().invoke("get_record", {
         "entity_type": "Evidence",
         "entity_id": evidence_id
     })
@@ -196,12 +238,13 @@ async def get_evidence(evidence_id: str):
 @app.get("/api/v1/schema/{schema_name}")
 async def get_schema(schema_name: str):
     """Get JSON schema for a model."""
-    result = orchestrator.invoke("validate_schema", {
-        "schema_ref": schema_name,
-        "instance": {},
-        "run_invariants": False
-    })
-    return {"schema_ref": schema_name, "valid": True, "errors": []}
+    _require_orchestrator()
+    try:
+        from backend.app.schemas import get_def_schema
+        schema_def = get_def_schema(schema_name)
+    except KeyError as exc:
+        raise HTTPException(404, f"Unknown schema: {schema_name}") from exc
+    return {"schema_ref": schema_name, "schema": schema_def, "valid": True, "errors": []}
 
 
 @app.get("/api/v1/policy/gates")

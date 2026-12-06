@@ -8,7 +8,7 @@ or exchange rates.  All arithmetic goes through ``compute_cost_schedule``.
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any
 
 from buildcycle.agents.common import agent_result, check_item, confidence_item, not_checked_item
@@ -140,7 +140,7 @@ async def run_analyse_procurement(request: dict[str, Any], tool_ctx) -> dict[str
         else:
             missing_details.append(f"Quotation {qid} has no quoted delivery commitment.")
 
-        spec = _offered_spec(quote)
+        spec = _offered_spec(quote, data_origin=req.data_origin.value if hasattr(req.data_origin, "value") else str(req.data_origin))
         if spec is not None:
             offered_specs.append(spec)
             evidence_all.extend(eid for e in spec["attributes"] for eid in e["attr"].get("evidence_ids", []))
@@ -367,10 +367,11 @@ def _delivery(quote: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _offered_spec(quote: dict[str, Any]) -> dict[str, Any] | None:
+def _offered_spec(quote: dict[str, Any], data_origin: str = "SYNTHETIC") -> dict[str, Any] | None:
     offered = quote.get("offered_equipment") or quote.get("offered_spec") or {}
     if not offered:
         return None
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     attributes = []
     for attr in offered.get("attributes") or offered.get("ratings") or []:
         if isinstance(attr, str):
@@ -391,21 +392,26 @@ def _offered_spec(quote: dict[str, Any]) -> dict[str, Any] | None:
         key = attr.get("attribute_key") or attr.get("key") or attr.get("name")
         if not key:
             continue
+        attr_body: dict[str, Any] = {
+            "value": attr.get("value"),
+            "unit": attr.get("unit"),
+            "epistemic_status": attr.get("epistemic_status") or "EXTRACTED",
+            "verification_status": "UNVERIFIED",
+            "evidence_ids": attr.get("evidence_ids") or _evidence_ids(quote),
+            "premises": [],
+        }
+        if attr.get("method"):
+            attr_body["method"] = attr["method"]
         attributes.append(
             {
                 "attribute_key": key,
                 "label": attr.get("label") or key,
-                "attr": {
-                    "value": attr.get("value"),
-                    "unit": attr.get("unit"),
-                    "epistemic_status": attr.get("epistemic_status") or "EXTRACTED",
-                    "verification_status": "UNVERIFIED",
-                    "evidence_ids": attr.get("evidence_ids") or _evidence_ids(quote),
-                    "premises": [],
-                    "method": None,
-                },
+                "attr": attr_body,
             }
         )
+    source_docs = quote.get("source_document_ids") or (
+        [quote["source_document_id"]] if quote.get("source_document_id") else []
+    )
     return {
         "specification_id": offered.get("specification_id") or f"SPEC-{quote.get('quotation_id', 'Q')}",
         "subject_type": "QUOTED_ITEM",
@@ -413,7 +419,11 @@ def _offered_spec(quote: dict[str, Any]) -> dict[str, Any] | None:
         "specificity": offered.get("specificity") or "MODEL_LEVEL",
         "attributes": attributes,
         "configuration_notes": offered.get("configuration_notes") or [],
-        "source_document_ids": quote.get("source_document_ids") or [],
+        "source_document_ids": source_docs,
+        "record_version": offered.get("record_version") or quote.get("record_version") or 1,
+        "data_origin": offered.get("data_origin") or quote.get("data_origin") or data_origin,
+        "created_at": offered.get("created_at") or quote.get("created_at") or now_iso,
+        "updated_at": offered.get("updated_at") or quote.get("updated_at") or now_iso,
     }
 
 

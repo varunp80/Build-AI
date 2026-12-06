@@ -40,9 +40,17 @@ from app.verification.verification import get_verification_event as _get_ve, rec
 class BuildCycleStore:
     """Thread-safe SQLite-backed store facade for Developer 1 services."""
 
-    def __init__(self, db_path: str | Path = ":memory:", *, auto_init: bool = True) -> None:
+    def __init__(
+        self,
+        db_path: str | Path = ":memory:",
+        *,
+        auto_init: bool = True,
+        conn: sqlite3.Connection | None = None,
+    ) -> None:
         self.db_path = str(db_path)
-        if auto_init:
+        if conn is not None:
+            self.conn = conn
+        elif auto_init:
             self.conn: sqlite3.Connection = init_db(self.db_path)
         else:
             from app.database.connection import connect_sqlite

@@ -47,13 +47,15 @@ def build_recommendation(
     lowest_cost = get_lowest_cost_option(option_assessments)
 
     # Select decision
+    policy = intake.get("policy") or intake.get("policy_overrides") or {}
+    impact_threshold = intake.get("impact_threshold") or policy.get("human_approval_impact_threshold") or {}
     ctx = DecisionContext(
         ranked_options=ranked,
         lowest_cost_option=lowest_cost,
-        policy=intake.get("policy", {}),
+        policy=policy,
         required_on_site=intake.get("required_on_site_date"),
         decision_by=intake.get("decision_by_date"),
-        impact_threshold=intake.get("impact_threshold", {})
+        impact_threshold=impact_threshold,
     )
 
     decision, proposed_action, rec_option_id, approvals, parallel_plan, breach_info = select_decision(ctx)
@@ -106,9 +108,9 @@ def build_recommendation(
         decision=decision,
         proposed_action=proposed_action,
         recommended_option_id=rec_option_id,
-        equipment_ids=intake.get("equipment_ids", []),
-        project_ids=intake.get("project_ids", []),
-        supplier_ids=intake.get("supplier_ids", []),
+        equipment_ids=intake.get("equipment_ids") or sorted({o.equipment_id for o in ranked if o.equipment_id}),
+        project_ids=intake.get("project_ids") or sorted({o.project_id for o in ranked if o.project_id}),
+        supplier_ids=intake.get("supplier_ids") or sorted({o.supplier_id for o in ranked if o.supplier_id}),
         rationale=_generate_rationale(decision, proposed_action, ranked, breach_info, contradictions),
         option_assessments=ranked,
         ranked_option_ids=ranked_ids,

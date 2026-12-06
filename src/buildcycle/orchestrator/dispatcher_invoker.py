@@ -8,7 +8,14 @@ This replaces the stub DatabaseToolInvoker with a real implementation that:
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+from pathlib import Path
+import sys
 from typing import Any
+
+_BACKEND_DIR = Path(__file__).resolve().parents[3] / "backend"
+if _BACKEND_DIR.exists() and str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
 
 from backend.app.store.services.store_service import BuildCycleStore
 from buildcycle.deterministic import (
@@ -38,8 +45,8 @@ class DispatcherToolInvoker:
         # Create the shared store adapter (Dev 2 interface over Dev 1 SQLite)
         self.store = BuildCycleStoreAdapter(db_path)
 
-        # Also keep a raw BuildCycleStore for orchestrator-level operations
-        self.raw_store = BuildCycleStore(db_path)
+        # Share the exact same SQLite connection for raw_store (supports :memory: and live DB visibility)
+        self.raw_store = BuildCycleStore(db_path, conn=self.store.conn)
 
         # Create dispatcher and register all Dev 2 tools + agents
         self.dispatcher = Dispatcher()
@@ -72,10 +79,20 @@ class DispatcherToolInvoker:
 
     def invoke(self, tool_name: str, arguments: dict) -> Any:
         """Invoke a tool by name, routing to appropriate implementation."""
-        # Deterministic tools (stateless)
+        # Deterministic tools (stateless + optional computation persistence)
         if tool_name in self._deterministic_tools:
             try:
-                return self._deterministic_tools[tool_name](arguments)
+                res = self._deterministic_tools[tool_name](arguments)
+                if (
+                    tool_name == "compute_cost_schedule"
+                    and isinstance(res, dict)
+                    and res.get("computation_id")
+                ):
+                    try:
+                        self.raw_store.save_computation(res, mode=arguments.get("mode", "OPTION_PLAN"))
+                    except Exception:
+                        pass
+                return res
             except Exception as e:
                 return {"error_code": "TOOL_FAILURE", "message": str(e), "retryable": True}
 
@@ -127,14 +144,17 @@ class DispatcherToolInvoker:
         except Exception as e:
             return {"error_code": "VALIDATION_ERROR", "message": f"Invalid AgentRequest: {e}", "retryable": False}
 
-        # Run async invocation in event loop
         try:
-            loop = asyncio.get_event_loop()
+            asyncio.get_running_loop()
+            loop_running = True
         except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
+            loop_running = False
 
-        return loop.run_until_complete(self._ainvoke_agent_via_dispatcher(agent_id, arguments))
+        if loop_running:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                return pool.submit(asyncio.run, self._ainvoke_agent_via_dispatcher(agent_id, arguments)).result()
+
+        return asyncio.run(self._ainvoke_agent_via_dispatcher(agent_id, arguments))
 
     async def _ainvoke_agent_via_dispatcher(self, agent_id: str, arguments: dict) -> dict:
         """Invoke a specialist agent through the MCP dispatcher."""
@@ -164,7 +184,7 @@ class DispatcherToolInvoker:
         # Validate result structure
         try:
             agent_result = AgentResult.model_validate(result)
-            return agent_result.model_dump(mode="json")
+            return agent_result.model_dump(mode="json", exclude_unset=True)
         except Exception as e:
             return {"error_code": "VALIDATION_ERROR", "message": f"Invalid AgentResult: {e}", "retryable": False}
 
@@ -176,13 +196,11 @@ class DispatcherToolInvoker:
         run_invariants = args.get("run_invariants", True)
         check_store_refs = args.get("check_store_refs", True)
 
-        store = self.raw_store if check_store_refs else None
         return self.raw_store.validate_schema(
             schema_ref=schema_ref,
             instance=instance,
             run_invariants=run_invariants,
             check_store_refs=check_store_refs,
-            store=store,
         )
 
     def _get_record(self, args: dict) -> dict:
@@ -204,8 +222,12 @@ class DispatcherToolInvoker:
         limit = int(args.get("limit", 50))
         cursor = args.get("cursor")
         try:
-            result = self.raw_store.search_records(entity_type, filters=filters, limit=limit, cursor=cursor)
-            return {"records": result.get("records", []), "next_cursor": result.get("next_cursor"), "total_estimate": result.get("total_estimate", 0)}
+            from backend.app.retrieval.service import SEARCH_RECORDS_ENTITY_TYPES
+            if entity_type in SEARCH_RECORDS_ENTITY_TYPES:
+                result = self.raw_store.search_records(entity_type, filters=filters, limit=limit, cursor=cursor)
+                return {"records": result.get("records", []), "next_cursor": result.get("next_cursor"), "total_estimate": result.get("total_estimate", 0)}
+            res = self.store.search_records(entity_type, filters=filters, limit=limit, cursor=cursor)
+            return {"records": res.records, "next_cursor": res.next_cursor, "total_estimate": res.total_estimate or len(res.records)}
         except Exception as e:
             return {"error_code": "TOOL_FAILURE", "message": str(e), "retryable": True}
 

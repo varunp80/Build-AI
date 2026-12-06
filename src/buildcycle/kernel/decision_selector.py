@@ -41,7 +41,7 @@ def select_decision(ctx: DecisionContext) -> tuple[Decision, OptionType | None, 
                 None
             )
         return (
-            best.option_type.value,  # REUSE, TRANSFER_AND_REUSE, etc.
+            Decision(best.option_type.value),  # REUSE, TRANSFER_AND_REUSE, etc.
             None,
             best.option_id,
             _build_required_approvals(best, ctx),
@@ -220,8 +220,9 @@ def _build_parallel_resolution(ctx: DecisionContext) -> list[ParallelResolutionP
             if dim.status == GateStatus.UNRESOLVED:
                 gate = GateId(gate_id)
                 role = _gate_to_role(gate)
+                suffix = f"{gate_id}-{opt.option_id}".upper().replace("_", "-")[:60]
                 plans.append(ParallelResolutionPlan(
-                    handoff_id=f"HO-{gate_id}-{opt.option_id}",
+                    handoff_id=f"HO-{suffix}",
                     gate_id=gate,
                     owner_role=role,
                     question=_gate_to_question(gate, opt),

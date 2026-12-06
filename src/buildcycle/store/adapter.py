@@ -8,14 +8,18 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+from pathlib import Path
 import sqlite3
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+import sys
+from datetime import date, datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel
 
-from backend.app.database.connection import connect_sqlite
+_BACKEND_DIR = Path(__file__).resolve().parents[3] / "backend"
+if _BACKEND_DIR.exists() and str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
 from backend.app.database.migrations import init_db
 from buildcycle.store.documents import (
     Document,
@@ -26,23 +30,14 @@ from buildcycle.store.documents import (
     resolve_document_tier,
     canonical_document_type,
 )
-
-
-class StoreError(Exception):
-    """Base class for structured store errors."""
-    error_code = "INTERNAL"
-
-
-class UnknownEntityError(StoreError):
-    error_code = "UNKNOWN_ENTITY"
-
-
-class StoreValidationError(StoreError):
-    error_code = "VALIDATION_ERROR"
-
-
-class EvidenceUnresolvableError(StoreError):
-    error_code = "EVIDENCE_UNRESOLVABLE"
+from buildcycle.store.memory import (
+    EvidenceUnresolvableError,
+    StoreError,
+    StoreSearchResult,
+    StoreValidationError,
+    UnknownEntityError,
+    parse_date,
+)
 
 
 def _as_dict(record: Any) -> dict[str, Any]:
@@ -79,13 +74,6 @@ def _get_id(record: dict[str, Any], entity_type: str) -> str | None:
     return None
 
 
-@dataclass
-class StoreSearchResult:
-    records: list[dict[str, Any]]
-    next_cursor: str | None = None
-    total_estimate: int | None = None
-
-
 class BuildCycleStoreAdapter:
     """
     Adapter that exposes the InMemoryStore interface (used by Dev 2 agents)
@@ -110,6 +98,25 @@ class BuildCycleStoreAdapter:
         self._sync_evidence_from_db()
         self._sync_records_from_db()
 
+    def _row_to_document(self, row: Any) -> Document:
+        verifier_data = json.loads(row[11]) if row[11] else {}
+        return Document(
+            document_id=row[0],
+            doc_type=row[1],
+            content="",
+            version=row[7],
+            data_origin=row[4] if row[4] else "SYNTHETIC",
+            issuer=row[5],
+            issued_at=row[6],
+            signed=bool(row[9]) if row[9] is not None else None,
+            observed_in_person=bool(row[10]) if row[10] is not None else None,
+            verifier=verifier_data.get("name") if isinstance(verifier_data, dict) else None,
+            location_observed=verifier_data.get("location_observed") if isinstance(verifier_data, dict) else None,
+            serial_observed=verifier_data.get("serial_observed") if isinstance(verifier_data, dict) else None,
+            metadata={"uri": row[12]} if row[12] else {},
+            stored_hash=row[8],
+        )
+
     def _sync_documents_from_db(self) -> None:
         """Load documents from SQLite into in-memory cache."""
         rows = self.conn.execute(
@@ -118,22 +125,7 @@ class BuildCycleStoreAdapter:
             "FROM documents"
         ).fetchall()
         for row in rows:
-            # Build Document object from Dev 1 schema
-            doc = Document(
-                document_id=row[0],
-                doc_type=row[1],
-                content="",  # Content not stored in Dev 1 schema
-                version=row[7],
-                data_origin=row[4] if row[4] else "SYNTHETIC",
-                issuer=row[5],
-                issued_at=row[6],
-                signed=bool(row[9]) if row[9] is not None else None,
-                observed_in_person=bool(row[10]) if row[10] is not None else None,
-                verifier=json.loads(row[11]).get("name") if row[11] else None,
-                location_observed=json.loads(row[11]).get("location_observed") if row[11] else None,
-                serial_observed=json.loads(row[11]).get("serial_observed") if row[11] else None,
-                metadata={"uri": row[12]} if row[12] else {},
-            )
+            doc = self._row_to_document(row)
             self.documents[doc.document_id] = doc
 
     def _sync_evidence_from_db(self) -> None:
@@ -190,12 +182,19 @@ class BuildCycleStoreAdapter:
             serial_observed=document.serial_observed,
         )
 
-        # Persist to SQLite (Dev 1 schema)
+        # Persist to SQLite (Dev 1 schema: documents + document_versions + passages)
         verifier_json = json.dumps({
             "name": document.verifier,
             "location_observed": document.location_observed,
             "serial_observed": document.serial_observed,
         }) if document.verifier else None
+
+        doc_type_canon = canonical_document_type(document.doc_type)
+        data_origin_val = document.data_origin.value if hasattr(document.data_origin, "value") else str(document.data_origin)
+        now = utc_now_iso()
+        uri_val = document.metadata.get("uri") if document.metadata else None
+        signed_int = None if document.signed is None else (1 if document.signed else 0)
+        obs_int = None if document.observed_in_person is None else (1 if document.observed_in_person else 0)
 
         self.conn.execute(
             "INSERT OR REPLACE INTO documents (document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, "
@@ -203,53 +202,76 @@ class BuildCycleStoreAdapter:
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 document.document_id,
-                canonical_document_type(document.doc_type),
+                doc_type_canon,
                 tier.value,
                 reliability.value,
-                document.data_origin.value if hasattr(document.data_origin, 'value') else str(document.data_origin),
+                data_origin_val,
                 document.issuer,
                 document.issued_at,
                 document.version,
                 document.hash,
-                document.signed,
-                document.observed_in_person,
+                signed_int,
+                obs_int,
                 verifier_json,
-                document.metadata.get("uri") if document.metadata else None,
-                utc_now_iso(),
-            )
+                uri_val,
+                now,
+            ),
         )
+        self.conn.execute(
+            "INSERT OR IGNORE INTO document_versions (document_id, document_version, doc_type, tier, reliability, "
+            "data_origin, issuer, issued_at, content_hash, signed, observed_in_person, verifier_json, uri, registered_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                document.document_id,
+                document.version,
+                doc_type_canon,
+                tier.value,
+                reliability.value,
+                data_origin_val,
+                document.issuer,
+                document.issued_at,
+                document.hash,
+                signed_int,
+                obs_int,
+                verifier_json,
+                uri_val,
+                now,
+            ),
+        )
+        if document.content:
+            from backend.app.store.hashing import canonicalize_location, compute_location_hash
+            loc = canonicalize_location({"clause": "body", "char_start": 0, "char_end": len(document.content)})
+            self.conn.execute(
+                "INSERT OR IGNORE INTO passages (document_id, document_version, location_json, location_hash, text) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    document.document_id,
+                    document.version,
+                    json.dumps(loc, sort_keys=True),
+                    compute_location_hash(loc),
+                    document.content,
+                ),
+            )
         self.conn.commit()
         return document
 
     def get_document(self, document_id: str) -> Document:
-        try:
+        row = self.conn.execute(
+            "SELECT document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, "
+            "document_version, content_hash, signed, observed_in_person, verifier_json, uri, registered_at "
+            "FROM documents WHERE document_id = ?",
+            (document_id,),
+        ).fetchone()
+        if row:
+            cached = self.documents.get(document_id)
+            if cached and cached.content and cached.version == row[7]:
+                return cached
+            doc = self._row_to_document(row)
+            self.documents[doc.document_id] = doc
+            return doc
+        if document_id in self.documents:
             return self.documents[document_id]
-        except KeyError as exc:
-            # Try loading from SQLite
-            row = self.conn.execute(
-                "SELECT document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, "
-                "document_version, content_hash, signed, observed_in_person, verifier_json, uri, registered_at "
-                "FROM documents WHERE document_id = ?", (document_id,)
-            ).fetchone()
-            if row:
-                doc = Document(
-                    document_id=row[0],
-                    doc_type=row[1],
-                    content="",
-                    version=row[7],
-                    data_origin=row[4] if row[4] else "SYNTHETIC",
-                    issuer=row[5],
-                    issued_at=row[6],
-                    signed=bool(row[9]) if row[9] is not None else None,
-                    observed_in_person=bool(row[10]) if row[10] is not None else None,
-                    verifier=json.loads(row[11]).get("name") if row[11] else None,
-                    location_observed=json.loads(row[11]).get("location_observed") if row[11] else None,
-                    serial_observed=json.loads(row[11]).get("serial_observed") if row[11] else None,
-                    metadata={"uri": row[12]} if row[12] else {},
-                )
-                self.documents[doc.document_id] = doc
-                return doc
-            raise UnknownEntityError(f"Unknown document_id: {document_id}") from exc
+        raise UnknownEntityError(f"Unknown document_id: {document_id}")
 
     def register_evidence(
         self,
@@ -261,11 +283,27 @@ class BuildCycleStoreAdapter:
     ) -> dict[str, Any]:
         """Idempotently register an evidence location for a document version."""
         document = self.get_document(document_id)
+        if not document.content:
+            from backend.app.evidence.service import register_evidence as dev1_register_evidence
+            try:
+                ev = dev1_register_evidence(
+                    self.conn,
+                    document_id=document_id,
+                    location=location or {},
+                    document_version=document.version,
+                    supports=supports,
+                    supersedes_evidence_id=supersedes_evidence_id,
+                )
+                self._evidence[ev["evidence_id"]] = ev
+                return copy.deepcopy(ev)
+            except Exception:
+                pass
         loc = canonical_location(location)
         evidence_id = evidence_id_for(document.document_id, document.version, loc)
         key = (document.document_id, document.version, _location_key(loc))
         if key in self._evidence_key:
-            existing = self._evidence[key]
+            existing_id = self._evidence_key[key]
+            existing = self._evidence[existing_id]
             if supports:
                 merged = {(s.get("entity_id"), s.get("attribute")) for s in existing.get("supports", [])}
                 for support in supports:
@@ -300,23 +338,23 @@ class BuildCycleStoreAdapter:
         return copy.deepcopy(evidence)
 
     def get_evidence(self, evidence_id: str) -> dict[str, Any]:
-        try:
+        row = self.conn.execute(
+            "SELECT body_json FROM evidence WHERE evidence_id = ?", (evidence_id,)
+        ).fetchone()
+        if row:
+            ev = json.loads(row[0])
+            self._evidence[evidence_id] = ev
+            return copy.deepcopy(ev)
+        if evidence_id in self._evidence:
             return copy.deepcopy(self._evidence[evidence_id])
-        except KeyError as exc:
-            # Try loading from SQLite
-            row = self.conn.execute(
-                "SELECT body_json FROM evidence WHERE evidence_id = ?", (evidence_id,)
-            ).fetchone()
-            if row:
-                ev = json.loads(row[0])
-                self._evidence[evidence_id] = ev
-                return copy.deepcopy(ev)
-            raise EvidenceUnresolvableError(f"Unknown evidence_id: {evidence_id}") from exc
+        raise EvidenceUnresolvableError(f"Unknown evidence_id: {evidence_id}")
 
     def all_evidence(self) -> list[dict[str, Any]]:
+        self._sync_evidence_from_db()
         return [copy.deepcopy(e) for e in self._evidence.values()]
 
     def find_evidence(self, *, document_id: str | None = None, supports: tuple[str, str] | None = None) -> list[dict[str, Any]]:
+        self._sync_evidence_from_db()
         out = []
         for evidence in self._evidence.values():
             if document_id and evidence["source_document_id"] != document_id:
@@ -335,9 +373,24 @@ class BuildCycleStoreAdapter:
             raise StoreValidationError("document_ids must contain at least one id")
         if len(query or "") < 2:
             raise StoreValidationError("query must be at least 2 characters")
+        docs = [self.get_document(doc_id) for doc_id in document_ids]
+        if all(not d.content for d in docs):
+            from backend.app.retrieval.service import search_passages as dev1_search_passages
+            res = dev1_search_passages(self.conn, document_ids=document_ids, query=query, limit=limit)
+            passages = res.get("passages", [])
+            for ev in passages:
+                self._evidence[ev["evidence_id"]] = ev
+            return passages
         matches: list[tuple[int, str, dict[str, Any]]] = []
-        for document_id in document_ids:
-            document = self.get_document(document_id)
+        for document in docs:
+            document_id = document.document_id
+            if not document.content:
+                from backend.app.retrieval.service import search_passages as dev1_search_passages
+                res = dev1_search_passages(self.conn, document_ids=[document_id], query=query, limit=limit)
+                for ev in res.get("passages", []):
+                    self._evidence[ev["evidence_id"]] = ev
+                    matches.append((0, document_id, ev))
+                continue
             content = document.content or ""
             lowered = content.lower()
             needle = query.lower()
@@ -360,9 +413,14 @@ class BuildCycleStoreAdapter:
         return [m[2] for m in matches[:limit]]
 
     def read_document_region(self, document_id: str, location: dict[str, Any]) -> dict[str, Any]:
-        self.get_document(document_id)
+        doc = self.get_document(document_id)
         if not location:
             raise StoreValidationError("location is required")
+        if not doc.content:
+            from backend.app.retrieval.service import read_document_region as dev1_read_region
+            ev = dev1_read_region(self.conn, document_id=document_id, location=location, document_version=doc.version)["evidence"]
+            self._evidence[ev["evidence_id"]] = ev
+            return ev
         return self.register_evidence(document_id, location)
 
     # ------------------------------------------------------------------
@@ -399,34 +457,22 @@ class BuildCycleStoreAdapter:
             self.put_record(entity_type, str(entity_id), payload)
 
     def get_record(self, entity_type: str, entity_id: str, version: int | None = None) -> dict[str, Any]:
-        key = (entity_type, entity_id)
-        history = self._versions.get(key)
-        if not history:
-            # Try loading from SQLite
-            from backend.app.retrieval.service import get_record
-            try:
-                result = get_record(self.conn, entity_type=entity_type, entity_id=entity_id, version=version)
-                record = result.get("record", {})
-                self._versions.setdefault(key, []).append(copy.deepcopy(record))
-                return result
-            except Exception:
-                raise UnknownEntityError(f"Unknown {entity_type}: {entity_id}")
-
-        if version is None:
-            record = copy.deepcopy(history[-1])
-        else:
-            matching = [r for r in history if int(r.get("record_version", 1)) == version]
-            if not matching:
-                raise UnknownEntityError(f"Unknown {entity_type} version {version}: {entity_id}")
-            record = copy.deepcopy(matching[-1])
-        return {
-            "record_version": int(record.get("record_version", len(history))),
-            "record": record,
-            "verification_summary": _verification_summary(record),
-        }
+        from backend.app.retrieval.service import get_record as dev1_get_record
+        from backend.app.store.errors import BuildCycleError
+        try:
+            result = dev1_get_record(self.conn, entity_type=entity_type, entity_id=entity_id, version=version)
+            return result
+        except BuildCycleError as exc:
+            if exc.error_code.value == "UNKNOWN_ENTITY":
+                raise UnknownEntityError(str(exc)) from exc
+            raise StoreValidationError(str(exc)) from exc
 
     def record_exists(self, entity_type: str, entity_id: str) -> bool:
-        return (entity_type, entity_id) in self._versions
+        row = self.conn.execute(
+            "SELECT 1 FROM entities_current WHERE entity_type = ? AND entity_id = ?",
+            (entity_type, entity_id),
+        ).fetchone()
+        return row is not None
 
     def search_records(
         self,
@@ -438,31 +484,15 @@ class BuildCycleStoreAdapter:
         if limit < 1 or limit > 100:
             raise StoreValidationError("limit must be between 1 and 100")
         filters = filters or {}
+        rows = self.conn.execute(
+            "SELECT body_json FROM entities_current WHERE entity_type = ? ORDER BY entity_id ASC",
+            (entity_type,),
+        ).fetchall()
         matches: list[dict[str, Any]] = []
-
-        # Search in-memory cache first
-        for (etype, _eid), history in self._versions.items():
-            if etype != entity_type or not history:
-                continue
-            record = history[-1]
+        for row in rows:
+            record = json.loads(row[0])
             if _matches_filters(record, filters):
-                matches.append(copy.deepcopy(record))
-
-        # If not enough matches, search SQLite
-        if len(matches) < limit:
-            from backend.app.retrieval.service import search_records
-            try:
-                db_result = search_records(self.conn, entity_type=entity_type, filters=filters, limit=limit * 2)
-                for rec in db_result.get("records", []):
-                    rec_id = _get_id(rec, entity_type)
-                    if rec_id:
-                        key = (entity_type, rec_id)
-                        if key not in self._versions:
-                            self._versions[key] = [copy.deepcopy(rec)]
-                            if _matches_filters(rec, filters):
-                                matches.append(copy.deepcopy(rec))
-            except Exception:
-                pass
+                matches.append(record)
 
         def sort_key(record: dict[str, Any]) -> str:
             return str(_get_id(record, entity_type) or "")
@@ -474,10 +504,15 @@ class BuildCycleStoreAdapter:
         return StoreSearchResult(records=page, next_cursor=next_cursor, total_estimate=len(matches))
 
     def find_by_field(self, entity_type: str, field: str, value: Any) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT body_json FROM entities_current WHERE entity_type = ? ORDER BY entity_id ASC",
+            (entity_type,),
+        ).fetchall()
         out = []
-        for (etype, _eid), history in self._versions.items():
-            if etype == entity_type and history and history[-1].get(field) == value:
-                out.append(copy.deepcopy(history[-1]))
+        for row in rows:
+            rec = json.loads(row[0])
+            if rec.get(field) == value:
+                out.append(rec)
         return out
 
     # ------------------------------------------------------------------
@@ -486,24 +521,33 @@ class BuildCycleStoreAdapter:
     def append_agent_run(self, record: dict[str, Any]) -> None:
         self.agent_runs.append(copy.deepcopy(record))
         # Translate Dev 2 wrapper parameters to Dev 1 save_agent_run parameters
+        def _ts(val: Any) -> str:
+            if isinstance(val, (int, float)):
+                return datetime.fromtimestamp(val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if isinstance(val, str) and val:
+                return val
+            return utc_now_iso()
+
         try:
             from backend.app.audit.service import save_agent_run
+            result_obj = record.get("result_obj") if "result_obj" in record else record.get("result")
+            error_obj = record.get("error_obj") if "error_obj" in record else record.get("error")
             save_agent_run(
                 self.conn,
                 task_id=record.get("task_id", ""),
-                correlation_id=record.get("correlation_id", ""),
+                correlation_id=record.get("correlation_id") or record.get("task_id", ""),
                 agent_id=record.get("agent_id", ""),
                 idempotency_key=record.get("idempotency_key", ""),
-                args_hash=record.get("request_hash", ""),  # Dev 2 uses request_hash
-                prompt_hash=record.get("prompt_hash", ""),
-                model_id=record.get("model_id", "mock"),
-                request_obj=record.get("request_obj", {}),
-                result_obj=record.get("result_obj", {}),
+                args_hash=record.get("request_hash", ""),
+                prompt_hash=record.get("prompt_hash") or "",
+                model_id=record.get("model_id", "deterministic"),
+                request_obj=record.get("request_obj", {"agent_id": record.get("agent_id", "")}),
+                result_obj=result_obj,
                 status=record.get("status", "PARTIAL"),
-                error_obj=record.get("error_obj"),
+                error_obj=error_obj,
                 orchestration_run_id=record.get("orchestration_run_id"),
-                started_at=record.get("started_at"),
-                finished_at=record.get("finished_at", utc_now_iso()),
+                started_at=_ts(record.get("started_at")),
+                finished_at=_ts(record.get("finished_at")),
                 input_tokens=record.get("input_tokens"),
                 output_tokens=record.get("output_tokens"),
             )
@@ -581,24 +625,3 @@ def _verification_summary(record: dict[str, Any]) -> dict[str, Any]:
 
     walk("", record)
     return {"verified_fields": verified, "conflicting_fields": conflicting}
-
-
-def parse_date(value: str | date | datetime | None) -> date | None:
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    text = str(value).strip()
-    if not text:
-        return None
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        return datetime.fromisoformat(text).date()
-    except ValueError:
-        try:
-            return date.fromisoformat(text[:10])
-        except ValueError:
-            return None

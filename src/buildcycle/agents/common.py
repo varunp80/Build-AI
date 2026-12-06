@@ -72,7 +72,9 @@ def finding(
     clean_evidence = [e for e in evidence_ids if isinstance(e, str) and e]
     if not clean_evidence:
         return None
-    out = {
+    # Note: Finding schema omits verification_event_id, so VERIFIED here would fail P9_VERIFIED_ATTR_REQUIRES_EVENT.
+    eff_verification = "UNVERIFIED" if verification_status == "VERIFIED" else verification_status
+    out: dict[str, Any] = {
         "finding_id": finding_id,
         "subject_id": subject_id,
         "attribute": attribute,
@@ -81,10 +83,11 @@ def finding(
         "epistemic_status": epistemic_status,
         "evidence_ids": clean_evidence,
         "evidence_tier": evidence_tier,
-        "verification_status": verification_status,
+        "verification_status": eff_verification,
         "premises": premises or [],
-        "method": method,
     }
+    if method is not None:
+        out["method"] = method
     return out
 
 

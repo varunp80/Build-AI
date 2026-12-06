@@ -20,11 +20,11 @@ def assign_g1_availability(
 ) -> tuple[GateStatus, AssessmentState, list[str], list[str]]:
     """Assign G1_AVAILABILITY per Section 5.1."""
     identification = availability_record.get("identification_status")
-    existence = availability_record.get("existence", {})
-    availability = availability_record.get("availability", {})
+    existence = availability_record.get("existence") or {}
+    availability = availability_record.get("availability") or {}
 
-    existence_status = existence.get("status")
-    availability_status = availability.get("status")
+    existence_status = existence.get("status") or availability_record.get("existence_status")
+    availability_status = availability.get("status") or availability_record.get("availability_status")
 
     # PASS requires all three
     identity_corroborated = identification == "IDENTITY_CORROBORATED"
@@ -84,11 +84,12 @@ def assign_g2_technical(
     for cr in comparison_results:
         req_item = next((r for r in requirement_items if r["requirement_item_id"] == cr["requirement_item_id"]), None)
         if req_item and req_item.get("mandatory", False):
-            if cr["result"] == "MISMATCH":
+            res_val = cr.get("result") or cr.get("tool_result")
+            if res_val == "MISMATCH":
                 return GateStatus.FAIL, AssessmentState.COMPLETED, [], [f"Mandatory mismatch: {cr['requirement_item_id']}"]
-            if cr["result"] == "CONFLICTING":
+            if res_val == "CONFLICTING":
                 return GateStatus.UNRESOLVED, AssessmentState.COMPLETED, [f"Conflicting evidence: {cr['requirement_item_id']}"], []
-            if cr["result"] in ("UNVERIFIABLE", "UNCHECKED"):
+            if res_val in ("UNVERIFIABLE", "UNCHECKED", None):
                 return GateStatus.UNRESOLVED, AssessmentState.COMPLETED, [f"Unverifiable/unchecked: {cr['requirement_item_id']}"], []
 
     # Engineering sign-off for required classes
@@ -103,6 +104,8 @@ def assign_g3_condition(
     option_type: OptionType
 ) -> tuple[GateStatus, AssessmentState, list[str], list[str]]:
     """Assign G3_CONDITION per Section 5.3."""
+    if not condition_record:
+        return GateStatus.UNRESOLVED, AssessmentState.COMPLETED, ["Condition assessment missing"], []
     readiness = condition_record.get("readiness_classification")
 
     if option_type in (OptionType.REUSE, OptionType.TRANSFER_AND_REUSE):
@@ -141,7 +144,10 @@ def assign_g4_authorization(
     if option_type == OptionType.PROCURE_NEW:
         return GateStatus.NOT_APPLICABLE, AssessmentState.COMPLETED, ["NEW_PURCHASE_NO_TRANSFER"], []
 
-    auth_state = authorization_record.get("authorization_state")
+    auth = authorization_record.get("authorization") if isinstance(authorization_record.get("authorization"), dict) else authorization_record
+    ownership = authorization_record.get("ownership") if isinstance(authorization_record.get("ownership"), dict) else authorization_record.get("ownership", {})
+
+    auth_state = auth.get("authorization_state")
     if auth_state == AuthorizationState.AUTHORIZATION_RECORDED:
         return GateStatus.PASS, AssessmentState.COMPLETED, [], []
 
@@ -151,9 +157,9 @@ def assign_g4_authorization(
     missing = []
     if auth_state == AuthorizationState.APPROVAL_REQUIRED_NOT_OBTAINED:
         missing.append("Owner consent required but not obtained")
-    if not authorization_record.get("ownership", {}).get("ownership_class"):
+    if not ownership.get("ownership_class") or ownership.get("ownership_class") == "UNKNOWN":
         missing.append("Ownership class unknown")
-    if not authorization_record.get("required_approvers"):
+    if not auth.get("required_approvers"):
         missing.append("Required approvers not identified")
 
     return GateStatus.UNRESOLVED, AssessmentState.COMPLETED, missing, []
@@ -168,16 +174,19 @@ def assign_c_commercial(
     status = cost_schedule_result.get("status")
     outputs = cost_schedule_result.get("outputs", {})
 
-    if status == "FAILED":
-        return GateStatus.UNRESOLVED, AssessmentState.COMPLETED, ["Cost computation failed"], []
+    if status in ("FAILED", "PENDING", None):
+        return GateStatus.UNRESOLVED, AssessmentState.COMPLETED, ["Cost computation incomplete"], []
 
     total_cost = outputs.get("total_cost")
     earliest_on_site = outputs.get("earliest_on_site_date")
 
-    if total_cost is None and any("required" in p for p in cost_schedule_result.get("pending_items", [])):
+    if status == "PARTIAL":
+        return GateStatus.UNRESOLVED, AssessmentState.COMPLETED, list(cost_schedule_result.get("pending_items") or ["Partial cost/schedule inputs"]), []
+
+    if total_cost is None:
         return GateStatus.UNRESOLVED, AssessmentState.COMPLETED, ["Missing required cost inputs"], []
 
-    if earliest_on_site is None and any("duration" in p for p in cost_schedule_result.get("pending_items", [])):
+    if earliest_on_site is None:
         return GateStatus.UNRESOLVED, AssessmentState.COMPLETED, ["Missing schedule inputs"], []
 
     # Check schedule
@@ -211,9 +220,25 @@ def assign_gate_status(
     required_on_site: str = None,
     budget_limit: float = None,
     ownership_no_change: bool = False,
-    short_circuit: bool = False
+    short_circuit: bool = False,
+    evidence_ids: list[str] = None,
+    key_findings: list[str] = None,
 ) -> DimensionAssessment:
     """Main entry point for gate assignment."""
+    from buildcycle.kernel.option_builder import NOT_APPLICABLE_REASONS
+
+    if (option_type, gate) in NOT_APPLICABLE_REASONS:
+        if gate != GateId.G4_AUTHORIZATION or option_type != OptionType.REUSE or ownership_no_change:
+            return DimensionAssessment(
+                status=GateStatus.NOT_APPLICABLE,
+                assessment_state=AssessmentState.COMPLETED,
+                reason_code=NOT_APPLICABLE_REASONS[(option_type, gate)],
+                confidence=None,
+                evidence_ids=[],
+                key_findings=[],
+                missing_items=[],
+            )
+
     if short_circuit:
         return DimensionAssessment(
             status=GateStatus.UNRESOLVED,
@@ -246,7 +271,7 @@ def assign_gate_status(
     return DimensionAssessment(
         status=status,
         assessment_state=state,
-        evidence_ids=[],
-        key_findings=findings,
+        evidence_ids=list(dict.fromkeys(evidence_ids or [])),
+        key_findings=list(key_findings or []) + findings,
         missing_items=missing
     )

@@ -170,6 +170,7 @@ class Document:
     serial_observed: str | None = None
     regions: dict[str, dict[str, Any]] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    stored_hash: str | None = None
 
     @property
     def effective_type(self) -> str:
@@ -177,6 +178,8 @@ class Document:
 
     @property
     def hash(self) -> str:
+        if not self.content and self.stored_hash:
+            return self.stored_hash
         return content_hash(self.content)
 
 

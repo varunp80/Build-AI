@@ -21,6 +21,28 @@ _REQUIRED_EVIDENCE = [
     "STORAGE_RECORD",
 ]
 
+_INSPECTION_TYPE_ALIASES = {
+    "INSPECTION_REPORT": "INSPECTION_REPORT",
+    "PRE_REUSE": "INSPECTION_REPORT",
+    "PHYSICAL_VERIFICATION": "INSPECTION_REPORT",
+    "RECEIVING": "INSPECTION_REPORT",
+    "OTHER": "INSPECTION_REPORT",
+    "MAINTENANCE_RECORD": "MAINTENANCE_RECORD",
+    "MAINTENANCE": "MAINTENANCE_RECORD",
+    "TEST_RECORD": "TEST_RECORD",
+    "ROUTINE_TEST": "TEST_RECORD",
+    "FAT": "TEST_RECORD",
+    "SAT": "TEST_RECORD",
+    "COMMISSIONING": "TEST_RECORD",
+    "LOAD_TEST": "TEST_RECORD",
+    "THERMOGRAPHY": "TEST_RECORD",
+    "PARTIAL_DISCHARGE": "TEST_RECORD",
+    "OIL_ANALYSIS": "TEST_RECORD",
+    "BATTERY_TEST": "TEST_RECORD",
+    "STORAGE_RECORD": "STORAGE_RECORD",
+    "STORAGE": "STORAGE_RECORD",
+}
+
 
 async def run_assess_condition(request: dict[str, Any], tool_ctx) -> dict[str, Any]:
     req = AgentRequest.model_validate(deepcopy(request))
@@ -117,10 +139,12 @@ async def run_assess_condition(request: dict[str, Any], tool_ctx) -> dict[str, A
             "evidence_ids": [],
         }
 
+        default_ts = as_of.isoformat() + "T00:00:00Z"
+        origin_val = req.data_origin.value if hasattr(req.data_origin, "value") else req.data_origin
         condition = {
             "condition_id": base_condition.get("condition_id") or f"CON-{equipment_id}",
             "equipment_id": equipment_id,
-            "as_of": base_condition.get("as_of") or as_of.isoformat() + "T00:00:00Z",
+            "as_of": base_condition.get("as_of") or default_ts,
             "lifecycle_state": lifecycle,
             "readiness_classification": readiness,
             "evidence_inventory": inventory,
@@ -128,6 +152,10 @@ async def run_assess_condition(request: dict[str, Any], tool_ctx) -> dict[str, A
             "refurbishment_scope": base_condition.get("refurbishment_scope") or [],
             "warranty_report": warranty,
             "records_missing": records_missing,
+            "record_version": base_condition.get("record_version") or 1,
+            "data_origin": base_condition.get("data_origin") or origin_val,
+            "created_at": base_condition.get("created_at") or default_ts,
+            "updated_at": base_condition.get("updated_at") or default_ts,
         }
         conditions.append(condition)
 
@@ -188,10 +216,16 @@ async def run_assess_condition(request: dict[str, Any], tool_ctx) -> dict[str, A
     }
     confidence_inputs = []
     if confidence_items:
+        if conditions and all(c["readiness_classification"] == "READY_FOR_REUSE" for c in conditions) and not not_checked:
+            det_mode = "STATUS_PASS"
+        elif any(c["readiness_classification"] == "NOT_RECOMMENDED" for c in conditions):
+            det_mode = "STATUS_FAIL"
+        else:
+            det_mode = "STATUS_UNRESOLVED"
         confidence_inputs.append(
             {
                 "gate_id": "G3_CONDITION",
-                "determination_mode": "STATUS_UNRESOLVED",
+                "determination_mode": det_mode,
                 "items": confidence_items,
                 "independent_agreeing_records": sum(1 for c in conditions if c["readiness_classification"] == "READY_FOR_REUSE"),
                 "disagreeing_records": 0,
@@ -240,7 +274,10 @@ def _build_inventory(inspections: list[dict[str, Any]], as_of: date, validity_da
         performed_by = inspection.get("performed_by") or {}
         inventory.append(
             {
-                "evidence_type": inspection.get("inspection_type", "OTHER"),
+                "evidence_type": _INSPECTION_TYPE_ALIASES.get(
+                    inspection.get("inspection_type", "OTHER"),
+                    inspection.get("inspection_type", "OTHER"),
+                ),
                 "present": True,
                 "inspection_record_id": inspection.get("inspection_record_id"),
                 "issuer": performed_by.get("name") if isinstance(performed_by, dict) else None,

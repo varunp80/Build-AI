@@ -74,7 +74,7 @@ async def run_discover_assets(request: dict[str, Any], tool_ctx) -> dict[str, An
                 verification_status=attr.get("verification_status", "UNVERIFIED"),
                 epistemic_status=attr.get("epistemic_status", "EXTRACTED"),
                 premises=attr.get("premises") or [],
-                method=attr.get("method"),
+                method=attr.get("method") or "asset_record",
             )
             if built is not None:
                 extracted.append(built)
@@ -117,8 +117,31 @@ async def run_discover_assets(request: dict[str, Any], tool_ctx) -> dict[str, An
             av = availability.get("availability") or {}
             existence_status = ex.get("status", "NOT_VERIFIED")
             availability_status = av.get("status", "UNKNOWN")
-            existence_eids = [e for e in ex.get("evidence_ids", []) if isinstance(e, str)]
-            availability_eids = [e for e in av.get("evidence_ids", []) if isinstance(e, str)]
+            existence_eids = [e for e in ex.get("evidence_ids", []) if isinstance(e, str) and e]
+            availability_eids = [e for e in av.get("evidence_ids", []) if isinstance(e, str) and e]
+
+            # Validate existence evidence tier & freshness window
+            ex_meta = await _evidence_meta(tool_ctx, existence_eids)
+            has_real_t1 = any(
+                m.get("resolves") and m.get("hash_ok", True) and m.get("tier") == "T1"
+                for m in ex_meta.values()
+            )
+            max_age = req.constraints.physical_verification_max_age_days
+            if existence_status == "VERIFIED" and max_age is not None:
+                age_days = ex.get("age_days_at_as_of")
+                if age_days is not None and age_days > max_age:
+                    existence_status = "STALE_VERIFICATION"
+                elif req.constraints.as_of_date and (ex.get("verified_at") or ex.get("observed_at")):
+                    from buildcycle.store.memory import parse_date
+                    as_of_d = parse_date(req.constraints.as_of_date)
+                    ver_d = parse_date(ex.get("verified_at") or ex.get("observed_at"))
+                    if as_of_d and ver_d and (as_of_d - ver_d).days > max_age:
+                        existence_status = "STALE_VERIFICATION"
+
+            if existence_status == "VERIFIED" and not has_real_t1:
+                # Cannot recognise physical verification without valid T1 stored evidence
+                existence_status = "NOT_VERIFIED"
+
             candidate_evidence.extend(existence_eids + availability_eids)
             if existence_status == "VERIFIED":
                 findings.append(
@@ -129,10 +152,13 @@ async def run_discover_assets(request: dict[str, Any], tool_ctx) -> dict[str, An
                         value=existence_status,
                         evidence_ids=existence_eids,
                         evidence_tier="T1",
-                        verification_status="VERIFIED",
+                        verification_status="UNVERIFIED",
+                        method="physical_verification",
                     )
                 )  # type: ignore[arg-type]
             if availability_status == "RELEASE_CONFIRMED":
+                av_meta = await _evidence_meta(tool_ctx, availability_eids)
+                av_tier = _best_tier(av_meta) if av_meta else "T2"
                 findings.append(
                     finding(
                         f"FND-{equipment_id}-availability",
@@ -140,14 +166,14 @@ async def run_discover_assets(request: dict[str, Any], tool_ctx) -> dict[str, An
                         "availability_status",
                         value=availability_status,
                         evidence_ids=availability_eids,
-                        evidence_tier="T2",
+                        evidence_tier=av_tier,
+                        method="availability_record",
                     )
                 )  # type: ignore[arg-type]
 
         quality_flags = _quality_flags(asset_records, cluster_rel)
         candidate = {
             "equipment_id": equipment_id,
-            "unresolved_entity_ref": None,
             "asset_record_ids": [r.get("asset_record_id") for r in asset_records if r.get("asset_record_id")],
             "extracted_attributes": extracted,
             "identification_status": identification_status,
@@ -166,10 +192,16 @@ async def run_discover_assets(request: dict[str, Any], tool_ctx) -> dict[str, An
         identity_ok = identification_status == "IDENTITY_CORROBORATED"
         t1_ok = existence_status == "VERIFIED"
         release_ok = availability_status == "RELEASE_CONFIRMED"
-        for cid, ok, desc, reason in [
-            (f"CHK-{equipment_id}-IDENTITY", identity_ok, "Identity corroborated by independent records", "MISSING_DOCUMENT"),
-            (f"CHK-{equipment_id}-T1", t1_ok, "T1 physical verification within freshness window", "MISSING_DOCUMENT"),
-            (f"CHK-{equipment_id}-RELEASE", release_ok, "Custodian release confirmed", "MISSING_DOCUMENT"),
+        id_ev = (
+            existence_eids[0]
+            if t1_ok and existence_eids
+            else (availability_eids[0] if release_ok and availability_eids else (candidate_evidence[0] if candidate_evidence else None))
+        )
+        id_tier = "T1" if (t1_ok and existence_eids) else ("T2" if (release_ok and availability_eids) else "T3")
+        for cid, ok, desc, reason, ev_id, ev_tier in [
+            (f"CHK-{equipment_id}-IDENTITY", identity_ok, "Identity corroborated by independent records", "MISSING_DOCUMENT", id_ev, id_tier),
+            (f"CHK-{equipment_id}-T1", t1_ok, "T1 physical verification within freshness window", "MISSING_DOCUMENT", existence_eids[0] if existence_eids else None, "T1"),
+            (f"CHK-{equipment_id}-RELEASE", release_ok, "Custodian release confirmed", "MISSING_DOCUMENT", availability_eids[0] if availability_eids else None, "T2"),
         ]:
             if ok:
                 checked.append(check_item(cid, desc))
@@ -180,9 +212,9 @@ async def run_discover_assets(request: dict[str, Any], tool_ctx) -> dict[str, An
                     cid,
                     True,
                     checked=ok,
-                    evidence_id=(existence_eids[0] if t1_ok and existence_eids else (availability_eids[0] if release_ok and availability_eids else (candidate_evidence[0] if identity_ok and candidate_evidence else None))),
-                    tier="T1" if t1_ok else ("T2" if release_ok else "T3"),
-                    source_reliability="HIGH" if (t1_ok or release_ok) else "MEDIUM",
+                    evidence_id=ev_id if ok else None,
+                    tier=ev_tier if ok else "T3",
+                    source_reliability="HIGH" if (ok and ev_tier in {"T1", "T2"}) else "MEDIUM",
                 )
             )
 
@@ -251,10 +283,17 @@ async def run_discover_assets(request: dict[str, Any], tool_ctx) -> dict[str, An
     }
     confidence_inputs = []
     if confidence_items:
+        all_g1_ok = bool(candidates) and all(
+            c["identification_status"] == "IDENTITY_CORROBORATED"
+            and c["existence_status"] == "VERIFIED"
+            and c["availability_status"] == "RELEASE_CONFIRMED"
+            for c in candidates
+        )
+        det_mode = "STATUS_PASS" if all_g1_ok else "STATUS_UNRESOLVED"
         confidence_inputs.append(
             {
                 "gate_id": "G1_AVAILABILITY",
-                "determination_mode": "STATUS_UNRESOLVED",
+                "determination_mode": det_mode,
                 "items": confidence_items,
                 "independent_agreeing_records": sum(
                     1 for c in candidates if c["identification_status"] == "IDENTITY_CORROBORATED"

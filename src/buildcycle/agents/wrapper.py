@@ -242,7 +242,7 @@ class SpecialistAgentWrapper:
             pp = self.spec.postprocess(result, tool_ctx)
             if asyncio.iscoroutine(pp):
                 result = await pp
-        out = result.model_dump(mode="json")
+        out = result.model_dump(mode="json", exclude_unset=True)
         self._log(request, out, None, started, system_prompt)
         return out
 

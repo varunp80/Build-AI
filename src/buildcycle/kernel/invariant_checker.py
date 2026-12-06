@@ -109,11 +109,17 @@ def _check_g1_requires_verification(rec: FinalRecommendation) -> list[InvariantV
     for opt in rec.option_assessments:
         g1 = opt.dimensions.get(GateId.G1_AVAILABILITY.value)
         if g1 and g1.status == GateStatus.PASS:
-            # This would need store access to check EquipmentAvailability record
-            # For now, check if evidence includes T1 verification
-            has_t1 = any(
-                dim.confidence and dim.confidence.components.get("has_t1_verification", False)
-                for dim in opt.dimensions.values()
+            # Verify T1 verification either from explicit component flag or absence of G1_NO_T1_VERIFICATION cap
+            has_t1 = bool(
+                g1.confidence
+                and (
+                    g1.confidence.components.get("has_t1_verification", False)
+                    or (
+                        g1.confidence.score is not None
+                        and "G1_NO_T1_VERIFICATION" not in g1.confidence.caps_applied
+                        and "NO_T1_T2_EVIDENCE" not in g1.confidence.caps_applied
+                    )
+                )
             )
             if not has_t1:
                 violations.append(InvariantViolation(
@@ -129,7 +135,12 @@ def _check_decision_confidence_bounded(rec: FinalRecommendation) -> list[Invaria
         return violations
 
     dependent_scores = []
-    for opt in rec.option_assessments:
+    target_opts = (
+        [o for o in rec.option_assessments if o.option_id == rec.recommended_option_id]
+        if rec.recommended_option_id
+        else rec.option_assessments[:1]
+    )
+    for opt in target_opts:
         for gate_id, dim in opt.dimensions.items():
             if dim.status != GateStatus.NOT_APPLICABLE:
                 if dim.confidence and dim.confidence.score is not None:
@@ -226,7 +237,8 @@ def validate_and_downgrade(rec: FinalRecommendation) -> FinalRecommendation:
     if rec.decision in (Decision.REUSE, Decision.TRANSFER_AND_REUSE, Decision.REFURBISH_AND_REUSE):
         # Downgrade to REQUEST_HUMAN_APPROVAL or REQUEST_ENGINEERING_REVIEW
         rec.decision = Decision.REQUEST_HUMAN_APPROVAL
-        rec.proposed_action = OptionType(rec.recommended_option_id.split('-')[-1]) if rec.recommended_option_id else None
+        rec_opt = next((o for o in rec.option_assessments if o.option_id == rec.recommended_option_id), None)
+        rec.proposed_action = rec_opt.option_type if rec_opt else None
         # Re-validate
         violations2 = check_invariants(rec)
         if violations2:

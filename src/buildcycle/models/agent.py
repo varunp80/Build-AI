@@ -46,8 +46,8 @@ class AgentRequest(BaseModel):
 class CheckItem(BaseModel):
     check_id: str
     description: str
-    mandatory: bool
-    result_ref: str
+    mandatory: bool = False
+    result_ref: str | None = None
 
 
 class NotCheckedItem(BaseModel):

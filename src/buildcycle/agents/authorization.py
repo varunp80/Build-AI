@@ -14,9 +14,10 @@ tests.
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
 from typing import Any
 
-from buildcycle.agents.common import agent_result, check_item, confidence_item, not_checked_item
+from buildcycle.agents.common import agent_result, check_item, confidence_item, finding, not_checked_item
 from buildcycle.contracts.models import AgentRequest
 
 _OWNERSHIP_CLASSES = {
@@ -83,23 +84,49 @@ async def run_assess_transfer_authorization(request: dict[str, Any], tool_ctx) -
         applicable_auth = [
             a for a in authorization_records if _authorization_covers(a, equipment_id, receiving_projects)
         ]
+
+        # Resolve stored EV-* evidence IDs from approval/basis documents when referenced by document_id
+        doc_evidence_map = await _resolve_auth_doc_evidence(
+            tool_ctx, equipment_id, receiving_projects, applicable_auth, errors
+        )
+        # Filter out approvals backed solely by T3/T4 (e.g. DRAFT_DOCUMENT / EMAIL)
+        valid_auth = []
+        for a in applicable_auth:
+            filtered_approvals = [
+                app for app in (a.get("approvals") or [])
+                if _approval_has_valid_tier(app, doc_evidence_map)
+            ]
+            if filtered_approvals or a.get("authorization_state") == "PROHIBITED_BY_RECORD":
+                copy_a = dict(a)
+                copy_a["approvals"] = filtered_approvals
+                valid_auth.append(copy_a)
+        applicable_auth = valid_auth
+
         authorization_state = _authorization_state(applicable_auth, required_approvers, ownership)
         if authorization_state == "AUTHORIZATION_RECORDED":
             recorded_count += 1
 
         flags = _flags(ownership, authorization_records)
-        missing_documents = _missing_documents(ownership, authorization_records, required_approvers)
+        missing_documents = _missing_documents(ownership, applicable_auth, required_approvers)
         next_step = _next_step(authorization_state, required_approvers, receiving_projects)
         transfer_conditions = _transfer_conditions(ownership, authorization_records)
 
         ownership_eids = _evidence_ids(ownership)
-        auth_eids = [eid for a in applicable_auth for eid in _evidence_ids(a)]
-        evidence_all.extend(ownership_eids + auth_eids)
+        cond_eids = _dedupe(
+            [eid for c in transfer_conditions for eid in (c.get("evidence_ids") or [])]
+            + ownership_eids
+        )
+        auth_eids = _dedupe(
+            [eid for a in applicable_auth for eid in _evidence_ids(a)]
+            + [eid for eids in doc_evidence_map.values() for eid in eids]
+        )
+        evidence_all.extend(ownership_eids + cond_eids + auth_eids)
 
+        origin_val = req.data_origin.value if hasattr(req.data_origin, "value") else req.data_origin
         entries.append(
             {
                 "equipment_id": equipment_id,
-                "ownership": _normalise_ownership(ownership, equipment_id),
+                "ownership": _normalise_ownership(ownership, equipment_id, origin_val),
                 "authorization": _normalise_authorization(
                     applicable_auth[0] if applicable_auth else {},
                     equipment_id,
@@ -109,6 +136,7 @@ async def run_assess_transfer_authorization(request: dict[str, Any], tool_ctx) -
                     missing_documents,
                     next_step,
                     transfer_conditions,
+                    origin_val,
                 ),
             }
         )
@@ -116,20 +144,26 @@ async def run_assess_transfer_authorization(request: dict[str, Any], tool_ctx) -
         # G4 checks
         has_ownership = bool(ownership)
         auth_ok = authorization_state == "AUTHORIZATION_RECORDED"
-        for cid, ok, desc, reason, miss in [
+        cond_ok = bool(transfer_conditions) or not required_approvers
+        approvers_ok = bool(applicable_auth) and all(
+            _approver_satisfied(a, applicable_auth) for a in required_approvers
+        )
+        for cid, ok, desc, reason, miss, check_eids in [
             (
                 f"CHK-{equipment_id}-OWNERSHIP",
                 has_ownership,
                 "Ownership/title record present",
                 "MISSING_DOCUMENT",
                 "OWNERSHIP_RECORD",
+                ownership_eids,
             ),
             (
                 f"CHK-{equipment_id}-CONDITIONS",
-                bool(transfer_conditions) or not required_approvers,
+                cond_ok,
                 "Transfer conditions identified",
                 "MISSING_DOCUMENT",
                 "CONTRACT_TRANSFER_CLAUSE",
+                cond_eids,
             ),
             (
                 f"CHK-{equipment_id}-AUTHORIZATION",
@@ -137,13 +171,15 @@ async def run_assess_transfer_authorization(request: dict[str, Any], tool_ctx) -
                 "Signed authorization covers this equipment, project and scope",
                 "MISSING_DOCUMENT",
                 "AUTHORIZATION_OR_CONSENT",
+                auth_eids,
             ),
             (
                 f"CHK-{equipment_id}-APPROVERS",
-                all(_approver_satisfied(a, applicable_auth) for a in required_approvers),
+                approvers_ok,
                 "Every required approver has a stored approval",
                 "MISSING_DOCUMENT",
                 "APPROVALS",
+                auth_eids,
             ),
         ]:
             if ok:
@@ -155,7 +191,7 @@ async def run_assess_transfer_authorization(request: dict[str, Any], tool_ctx) -
                     cid,
                     True,
                     checked=ok,
-                    evidence_id=(ownership_eids[0] if cid.endswith("OWNERSHIP") and ownership_eids else (auth_eids[0] if auth_ok and auth_eids else None)),
+                    evidence_id=(check_eids[0] if ok and check_eids else None),
                     tier="T2" if ok else "T3",
                     source_reliability="HIGH" if ok else "MEDIUM",
                 )
@@ -225,11 +261,40 @@ async def run_assess_transfer_authorization(request: dict[str, Any], tool_ctx) -
                 }
             )
 
+    findings: list[dict[str, Any]] = []
+    for entry in entries:
+        eq_id = entry["equipment_id"]
+        own_eids = _evidence_ids(entry["ownership"])
+        if own_eids:
+            built = finding(
+                f"FND-{eq_id}-ownership",
+                eq_id,
+                "ownership_class",
+                value=entry["ownership"]["ownership_class"],
+                evidence_ids=own_eids,
+                evidence_tier="T2",
+                method="ownership_record",
+            )
+            if built:
+                findings.append(built)
+        if evidence_all:
+            built_auth = finding(
+                f"FND-{eq_id}-authorization",
+                eq_id,
+                "authorization_state",
+                value=entry["authorization"]["authorization_state"],
+                evidence_ids=sorted(set(evidence_all)),
+                evidence_tier="T2",
+                method="authorization_record",
+            )
+            if built_auth:
+                findings.append(built_auth)
+
     gate = {
         "gate_id": "G4_AUTHORIZATION",
         "checked": checked,
         "not_checked": not_checked,
-        "findings": [],
+        "findings": findings,
         "evidence_ids": sorted(set(evidence_all)),
     }
     confidence_inputs = []
@@ -344,13 +409,66 @@ def _normalise_approver(approver: Any) -> dict[str, Any]:
 def _approver_satisfied(approver: Any, auth_records: list[dict[str, Any]]) -> bool:
     approver = _normalise_approver(approver)
     role = approver.get("role")
+    party = approver.get("party")
     for auth in auth_records:
         for approval in auth.get("approvals") or []:
-            if not isinstance(approval, dict):
+            if not isinstance(approval, dict) or not _is_granted(approval):
                 continue
-            if approval.get("role") == role and _is_granted(approval):
+            app_role = approval.get("role")
+            app_party = approval.get("party")
+            if role and app_role and app_role == role:
+                return True
+            if party and app_party and str(app_party).strip().lower() == str(party).strip().lower():
                 return True
     return False
+
+
+async def _resolve_auth_doc_evidence(
+    tool_ctx,
+    equipment_id: str,
+    receiving_projects: list[str],
+    auth_records: list[dict[str, Any]],
+    errors: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """Resolve stored EV-* evidence IDs for document_id references on TransferAuthorization."""
+    doc_ids: list[str] = []
+    for auth in auth_records:
+        for app in auth.get("approvals") or []:
+            if isinstance(app, dict) and app.get("document_id"):
+                doc_ids.append(str(app["document_id"]))
+        for req_app in auth.get("required_approvers") or []:
+            if isinstance(req_app, dict) and req_app.get("basis_document_id"):
+                doc_ids.append(str(req_app["basis_document_id"]))
+    doc_ids = _dedupe(doc_ids)
+    out: dict[str, list[str]] = {}
+    if not doc_ids:
+        return out
+    terms = [equipment_id] + receiving_projects + ["consent", "approval", "authorization", "transfer", "owner", "clause"]
+    query = " ".join(t for t in terms if t)
+    for doc_id in doc_ids:
+        try:
+            resp = await tool_ctx.call("search_passages", {"document_ids": [doc_id], "query": query, "limit": 5})
+            passages = resp.get("passages", [])
+            eids = [p.get("evidence_id") for p in passages if isinstance(p, dict) and p.get("evidence_id")]
+            if eids:
+                val = await tool_ctx.call("validate_evidence", {"claims": [{"evidence_id": eid} for eid in eids]})
+                valid_eids = [
+                    r["evidence_id"]
+                    for r in val.get("results", [])
+                    if r.get("resolves") and r.get("hash_ok", True) and r.get("tier") in {"T1", "T2"}
+                ]
+                out[doc_id] = valid_eids
+        except Exception as exc:  # noqa: BLE001
+            errors.append(_tool_error(f"search_passages({doc_id})", exc))
+    return out
+
+
+def _approval_has_valid_tier(approval: dict[str, Any], doc_evidence_map: dict[str, list[str]]) -> bool:
+    doc_id = approval.get("document_id")
+    if not doc_id:
+        return True
+    # If document_id is specified, it must resolve to valid T1/T2 evidence (never T3/T4 draft)
+    return bool(doc_evidence_map.get(str(doc_id)))
 
 
 def _is_granted(approval: dict[str, Any]) -> bool:
@@ -441,10 +559,15 @@ def _evidence_ids(record: dict[str, Any]) -> list[str]:
         value = record.get(field)
         if isinstance(value, dict) and isinstance(value.get("evidence_ids"), list):
             ids.extend(str(e) for e in value["evidence_ids"] if e)
+    for list_field in ("transfer_conditions", "third_party_interests", "approvals"):
+        for item in record.get(list_field) or []:
+            if isinstance(item, dict) and isinstance(item.get("evidence_ids"), list):
+                ids.extend(str(e) for e in item["evidence_ids"] if e)
     return _dedupe(ids)
 
 
-def _normalise_ownership(record: dict[str, Any], equipment_id: str) -> dict[str, Any]:
+def _normalise_ownership(record: dict[str, Any], equipment_id: str, data_origin: str = "SYNTHETIC") -> dict[str, Any]:
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     base = {
         "ownership_record_id": record.get("ownership_record_id") or f"OWN-MISSING-{equipment_id}",
         "equipment_id": equipment_id,
@@ -455,6 +578,10 @@ def _normalise_ownership(record: dict[str, Any], equipment_id: str) -> dict[str,
         "transfer_conditions": _transfer_conditions(record, []),
         "flags": _flags(record, []),
         "verification_status": record.get("verification_status") or "UNVERIFIED",
+        "record_version": record.get("record_version") or 1,
+        "data_origin": record.get("data_origin") or data_origin,
+        "created_at": record.get("created_at") or now_iso,
+        "updated_at": record.get("updated_at") or now_iso,
     }
     return base
 
@@ -468,7 +595,9 @@ def _normalise_authorization(
     missing_documents: list[str],
     next_step: dict[str, Any] | None,
     transfer_conditions: list[dict[str, Any]],
+    data_origin: str = "SYNTHETIC",
 ) -> dict[str, Any]:
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {
         "authorization_id": record.get("authorization_id") or f"AUTH-MISSING-{equipment_id}",
         "equipment_id": equipment_id,
@@ -481,6 +610,10 @@ def _normalise_authorization(
         "next_approval_step": next_step,
         "missing_documents": missing_documents,
         "transfer_conditions": transfer_conditions,
+        "record_version": record.get("record_version") or 1,
+        "data_origin": record.get("data_origin") or data_origin,
+        "created_at": record.get("created_at") or now_iso,
+        "updated_at": record.get("updated_at") or now_iso,
     }
 
 
