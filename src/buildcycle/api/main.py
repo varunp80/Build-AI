@@ -4,12 +4,19 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import date
 import os
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, model_validator
 
 from buildcycle.models import (
     FinalRecommendation,
+)
+from buildcycle.api.workspace_service import (
+    _row_to_project,
+    create_workspace_router,
+    ensure_workspace_seeded,
 )
 from buildcycle.orchestrator import Orchestrator
 from buildcycle.orchestrator.dispatcher_invoker import create_dispatcher_invoker
@@ -60,14 +67,38 @@ def _require_orchestrator() -> Orchestrator:
     return orchestrator
 
 
+def _default_db_path() -> str:
+    env_db = os.getenv("BUILDCYCLE_DB_PATH")
+    if env_db:
+        return env_db
+    default_path = Path(__file__).resolve().parents[3] / "backend" / "data" / "buildcycle_app.db"
+    default_path.parent.mkdir(parents=True, exist_ok=True)
+    return str(default_path)
+
+
+def _cors_origins() -> list[str]:
+    raw = os.getenv(
+        "BUILDCYCLE_CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
+    )
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global orchestrator
-    db_path = os.getenv("BUILDCYCLE_DB_PATH", ":memory:")
+    db_path = _default_db_path()
     # Use mock model call for deterministic behavior
     def mock_model_call(*args, **kwargs):
         return {}
     invoker = create_dispatcher_invoker(db_path, model_call=mock_model_call)
+    if (
+        db_path != ":memory:"
+        and os.getenv("BUILDCYCLE_SEED_WORKSPACE", "true").lower() != "false"
+        and hasattr(invoker, "raw_store")
+    ):
+        ensure_workspace_seeded(invoker.raw_store.conn, invoker.raw_store)
+    app.state.db_path = db_path
     orchestrator = Orchestrator(invoker)
     yield
     invoker.close()
@@ -75,10 +106,20 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="BuildCycle API",
-    description="Read-only API for equipment reuse decision system",
-    version="0.1.0",
+    description="BuildCycle AI equipment reuse, materials intelligence, and safety-gate decision API",
+    version="0.2.0",
     lifespan=lifespan
 )
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins(),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(create_workspace_router(_require_orchestrator))
 
 
 @app.post("/api/v1/equipment/decide", response_model=OrchestrateResponse)
@@ -96,14 +137,20 @@ async def orchestrate_decision(request: OrchestrateRequest):
 
 @app.get("/api/v1/projects/{project_id}")
 async def get_project(project_id: str):
-    """Get project details."""
-    result = _require_orchestrator().invoke("get_record", {
+    """Get project details from Dev 1 entity store or workspace projects table."""
+    orch = _require_orchestrator()
+    result = orch.invoke("get_record", {
         "entity_type": "Project",
         "entity_id": project_id
     })
-    if "error_code" in result:
-        raise HTTPException(404, result["message"])
-    return result
+    if "error_code" not in result:
+        return result
+    if hasattr(orch.invoke, "raw_store"):
+        conn = orch.invoke.raw_store.conn
+        row = conn.execute("SELECT * FROM workspace_projects WHERE id = ?", (project_id,)).fetchone()
+        if row is not None:
+            return _row_to_project(conn, row)
+    raise HTTPException(404, result["message"])
 
 
 @app.get("/api/v1/projects/{project_id}/requirements")
@@ -287,8 +334,14 @@ async def get_confidence_policy():
 
 
 @app.get("/api/v1/health")
+@app.get("/health")
 async def health_check():
-    return {"status": "healthy", "service": "buildcycle-api"}
+    return {
+        "status": "healthy",
+        "service": "buildcycle-api",
+        "db_path": getattr(app.state, "db_path", None),
+        "workspace_enabled": True,
+    }
 
 
 if __name__ == "__main__":

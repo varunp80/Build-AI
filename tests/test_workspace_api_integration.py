@@ -1,0 +1,414 @@
+"""Genuine end-to-end integration tests for unified FastAPI workspace + multi-agent backend."""
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from buildcycle.api.main import app
+
+
+def test_workspace_bootstrap_project_leftover_and_requirement_calculation(tmp_path, monkeypatch):
+    db_path = tmp_path / "workspace_test.db"
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BUILDCYCLE_SEED_WORKSPACE", "true")
+
+    with TestClient(app) as client:
+        # 1. Health + Bootstrap seeded state
+        h = client.get("/api/v1/health")
+        assert h.status_code == 200
+        assert h.json()["status"] == "healthy"
+
+        boot = client.get("/api/v1/workspace/bootstrap")
+        assert boot.status_code == 200
+        data = boot.json()
+        assert len(data["projects"]) >= 4
+        assert len(data["agents"]) == 5
+
+        # 2. Seeded Project Alpha has 40 bags leftover Cement -> 500 required = 460 purchase
+        calc_initial = client.post(
+            "/api/v1/materials/calculate",
+            json={
+                "items": [{"name": "Cement", "required": 500, "unit": "bags"}],
+                "useStoreStock": False,
+            },
+        )
+        assert calc_initial.status_code == 200
+        cement_row = calc_initial.json()["items"][0]
+        assert cement_row["availableLeftover"] == 40.0
+        assert cement_row["recommendedNewPurchase"] == 460.0
+
+        # 3. Create new project & mark completed with 40 more bags verified Cement leftover
+        create_resp = client.post(
+            "/api/v1/projects",
+            json={
+                "name": "Site North Annex",
+                "location": "Dewas, MP",
+                "area": 1800,
+                "floors": 2,
+                "constructionType": "Residential",
+                "expectedCompletion": "2026-11-30",
+            },
+        )
+        assert create_resp.status_code == 200
+        proj = create_resp.json()["project"]
+        assert proj["name"] == "Site North Annex"
+
+        leftover_resp = client.post(
+            f"/api/v1/projects/{proj['id']}/leftover",
+            json={
+                "markCompleted": True,
+                "items": [
+                    {
+                        "name": "Cement",
+                        "unit": "bags",
+                        "grade": "OPC 53",
+                        "leftoverQty": 40,
+                        "consumedQty": 380,
+                        "conditionStatus": "READY_FOR_REUSE",
+                        "physicalVerified": True,
+                        "authorizationGranted": True,
+                        "verifierName": "Site Engineer",
+                        "issuerName": "Project Director",
+                    }
+                ],
+            },
+        )
+        assert leftover_resp.status_code == 200
+        updated_proj = leftover_resp.json()["project"]
+        assert updated_proj["status"] == "completed"
+        assert updated_proj["progress"] == 100
+
+        # 4. Now Project Beta requiring 500 bags should see 80 bags leftover -> 420 new purchase
+        calc_after = client.post(
+            "/api/v1/materials/calculate",
+            json={
+                "items": [{"name": "Cement", "required": 500, "unit": "bags"}],
+                "useStoreStock": False,
+            },
+        )
+        assert calc_after.status_code == 200
+        cement_after = calc_after.json()["items"][0]
+        assert cement_after["availableLeftover"] == 80.0
+        assert cement_after["recommendedNewPurchase"] == 420.0
+
+        # 5. Historical & Waste analysis endpoints work against SQLite projects/materials
+        hist = client.post(
+            "/api/v1/historical/analyse",
+            json={"area": 2500, "constructionType": "Residential"},
+        )
+        assert hist.status_code == 200
+        assert len(hist.json()["materials"]) >= 5
+
+        waste = client.get("/api/v1/waste/analyse")
+        assert waste.status_code == 200
+        assert isinstance(waste.json()["records"], list)
+
+
+def test_workspace_ai_workflow_and_safety_gate_enforcement(tmp_path, monkeypatch):
+    db_path = tmp_path / "workspace_gates.db"
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BUILDCYCLE_SEED_WORKSPACE", "true")
+
+    with TestClient(app) as client:
+        # 1. Run genuine 5-agent orchestrator workflow (Scenario A)
+        wf_a = client.post("/api/v1/workflows/run", json={})
+        assert wf_a.status_code == 200
+        body_a = wf_a.json()
+        rec_a = body_a["recommendation"]
+        assert rec_a["decision"] == "TRANSFER_AND_REUSE"
+        assert rec_a["option_assessments"][0]["tier"] == "CLEARED"
+        assert len(body_a["agentRuns"]) >= 5
+        assert len(body_a["resolvedEvidence"]) > 0
+
+        # 2. Run Scenario B (physical verification missing -> UNRESOLVED G1 -> INSUFFICIENT_INFORMATION)
+        wf_b = client.post("/api/v1/workflows/run", json={"scenario": "B"})
+        assert wf_b.status_code == 200
+        rec_b = wf_b.json()["recommendation"]
+        assert rec_b["decision"] == "INSUFFICIENT_INFORMATION"
+        ws_rec_b = wf_b.json()["workspaceRecommendation"]
+
+        # 3. Approving an UNRESOLVED/CONDITIONAL recommendation MUST be blocked with HTTP 409
+        block_rec = client.post(
+            f"/api/v1/recommendations/{ws_rec_b['id']}/decision",
+            json={"decision": "approved"},
+        )
+        assert block_rec.status_code == 409
+
+        # Approving the CLEARED Scenario A recommendation succeeds
+        ws_rec_a = body_a["workspaceRecommendation"]
+        allow_rec = client.post(
+            f"/api/v1/recommendations/{ws_rec_a['id']}/decision",
+            json={"decision": "approved", "note": "Verified all G1-G4 + C passes"},
+        )
+        assert allow_rec.status_code == 200
+        assert allow_rec.json()["recommendation"]["status"] == "approved"
+
+        # 4. Recovery Safety Gate: unverified Project Zeta Steel cannot be approved (409)
+        matches = client.get("/api/v1/recovery/matches").json()["matches"]
+        steel_match = next(m for m in matches if m["material"] == "Steel")
+        assert steel_match["gates"]["G1_AVAILABILITY"] == "UNRESOLVED"
+        assert steel_match["gates"]["G4_AUTHORIZATION"] == "UNRESOLVED"
+
+        blocked = client.post(
+            f"/api/v1/recovery/matches/{steel_match['id']}/decide",
+            json={"decision": "approved"},
+        )
+        assert blocked.status_code == 409
+
+        # 5. Record T1 physical verification + T2 transfer authorization -> evidence resolves & transfer allowed
+        verif = client.post(
+            f"/api/v1/recovery/items/{steel_match['source']['id']}/verify",
+            json={
+                "verifierName": "Rajesh Sharma",
+                "conditionStatus": "READY_FOR_REUSE",
+                "physicalVerified": True,
+                "grantAuthorization": True,
+                "authorizationIssuer": "Plant Director",
+            },
+        )
+        assert verif.status_code == 200
+        item_ev_ids = verif.json()["item"]["evidenceIds"]
+        assert len(item_ev_ids) >= 2
+
+        # Evidence is retrievable via canonical Dev 1 evidence API
+        ev_detail = client.get(f"/api/v1/evidence/{item_ev_ids[0]}")
+        assert ev_detail.status_code == 200
+
+        approved = client.post(
+            f"/api/v1/recovery/matches/{steel_match['id']}/decide",
+            json={"decision": "approved", "note": "T1 inspection + T2 release verified"},
+        )
+        assert approved.status_code == 200
+        assert approved.json()["status"] == "approved"
+
+        # 6. Supplier comparison ranks suppliers deterministically in backend
+        cmp_resp = client.post(
+            "/api/v1/suppliers/compare",
+            json={"material": "cement", "quantity": 460},
+        )
+        assert cmp_resp.status_code == 200
+        cmp_data = cmp_resp.json()
+        assert cmp_data["quantity"] == 460
+        assert len(cmp_data["ranked"]) >= 2
+        assert cmp_data["recommended"]["total"] >= cmp_data["cheapest"]["total"]
+
+
+def test_material_calculation_edge_cases_and_safety_rules(tmp_path, monkeypatch):
+    """Verify Phase 6 rules: zero/greater leftover, reserved stock, unusable exclusion, units, 422."""
+    db_path = tmp_path / "workspace_calc_rules.db"
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BUILDCYCLE_SEED_WORKSPACE", "true")
+
+    with TestClient(app) as client:
+        # 1. Zero leftover for unique material -> full purchase required
+        r_zero = client.post(
+            "/api/v1/materials/calculate",
+            json={"items": [{"name": "Bitumen", "required": 100, "unit": "drums"}], "useStoreStock": False},
+        )
+        assert r_zero.status_code == 200
+        assert r_zero.json()["items"][0]["usableLeftover"] == 0.0
+        assert r_zero.json()["items"][0]["recommendedNewPurchase"] == 100.0
+
+        # 2. Leftover > requirement (Cement verified leftover=40, req=25 -> purchase=0, usable=25)
+        r_excess = client.post(
+            "/api/v1/materials/calculate",
+            json={"items": [{"name": "Cement", "required": 25, "unit": "bags"}], "useStoreStock": False},
+        )
+        assert r_excess.status_code == 200
+        assert r_excess.json()["items"][0]["usableLeftover"] == 25.0
+        assert r_excess.json()["items"][0]["recommendedNewPurchase"] == 0.0
+
+        # 3. Unverified Steel (120 kg, physical_verified=0) MUST NOT be counted as usable leftover
+        r_unv = client.post(
+            "/api/v1/materials/calculate",
+            json={"items": [{"name": "Steel", "required": 450, "unit": "kg"}], "useStoreStock": False},
+        )
+        assert r_unv.status_code == 200
+        st_row = r_unv.json()["items"][0]
+        assert st_row["usableLeftover"] == 0.0
+        assert st_row["unverifiedLeftover"] == 120.0
+        assert st_row["recommendedNewPurchase"] == 450.0
+
+        # 4. NOT_RECOMMENDED leftover MUST be excluded from usable stock
+        proj = client.post(
+            "/api/v1/projects",
+            json={"name": "Damaged Yard", "location": "Indore", "area": 1200, "floors": 1},
+        ).json()["project"]
+        client.post(
+            f"/api/v1/projects/{proj['id']}/leftover",
+            json={
+                "markCompleted": True,
+                "items": [{
+                    "name": "Copper Cable",
+                    "unit": "meters",
+                    "leftoverQty": 200,
+                    "conditionStatus": "NOT_RECOMMENDED",
+                    "physicalVerified": True,
+                    "authorizationGranted": True,
+                }],
+            },
+        )
+        r_dmg = client.post(
+            "/api/v1/materials/calculate",
+            json={"items": [{"name": "Copper Cable", "required": 300, "unit": "meters"}], "useStoreStock": False},
+        )
+        assert r_dmg.status_code == 200
+        dmg_row = r_dmg.json()["items"][0]
+        assert dmg_row["usableLeftover"] == 0.0
+        assert dmg_row["unusableLeftover"] == 200.0
+        assert dmg_row["recommendedNewPurchase"] == 300.0
+
+        # 5. Reserved stock MUST be excluded when useStoreStock=True
+        client.post(
+            "/api/v1/materials",
+            json={
+                "name": "Special Epoxy",
+                "unit": "litres",
+                "purchased": 100,
+                "available": 100,
+                "reserved": 60,
+                "leftover": 0,
+                "required": 120,
+                "rate": 200,
+            },
+        )
+        r_res = client.post(
+            "/api/v1/materials/calculate",
+            json={"items": [{"name": "Special Epoxy", "required": 120, "unit": "litres"}], "useStoreStock": True},
+        )
+        assert r_res.status_code == 200
+        ep_row = r_res.json()["items"][0]
+        assert ep_row["reservedExcluded"] == 60.0
+        assert ep_row["storeAvailable"] == 40.0
+        assert ep_row["usableLeftover"] == 40.0
+        assert ep_row["recommendedNewPurchase"] == 80.0
+
+        # 6. Incompatible unit mismatch (Cement leftover is in bags, request asks in kg -> NOT subtracted)
+        r_unit = client.post(
+            "/api/v1/materials/calculate",
+            json={"items": [{"name": "Cement", "required": 500, "unit": "kg"}], "useStoreStock": False},
+        )
+        assert r_unit.status_code == 200
+        assert r_unit.json()["items"][0]["usableLeftover"] == 0.0
+        assert r_unit.json()["items"][0]["recommendedNewPurchase"] == 500.0
+
+        # 7. Negative required quantity -> 422
+        r_neg = client.post(
+            "/api/v1/materials/calculate",
+            json={"items": [{"name": "Cement", "required": -10, "unit": "bags"}]},
+        )
+        assert r_neg.status_code == 422
+
+
+def test_api_validation_string_gates_and_atomic_transfers(tmp_path, monkeypatch):
+    """Verify whitespace validation, 404 handling, string gate blocks, and duplicate transfer prevention."""
+    db_path = tmp_path / "workspace_validation.db"
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BUILDCYCLE_SEED_WORKSPACE", "true")
+
+    with TestClient(app) as client:
+        # Whitespace-only project name -> 422
+        r_ws = client.post("/api/v1/projects", json={"name": "   ", "location": "Indore", "area": 1000})
+        assert r_ws.status_code == 422
+
+        # Missing resources -> 404
+        assert client.get("/api/v1/projects/nonexistent-id").status_code == 404
+        assert client.post("/api/v1/recommendations/nonexistent-rec/decision", json={"decision": "approved"}).status_code == 404
+
+        # String-valued gates on manually created recommendation MUST block approval with 409
+        rec_created = client.post(
+            "/api/v1/recommendations",
+            json={
+                "title": "Investigate cement variance",
+                "type": "Waste",
+                "gates": {"G1_AVAILABILITY": "UNRESOLVED", "G3_CONDITION": "PASS"},
+            },
+        )
+        assert rec_created.status_code == 200
+        rec_obj = rec_created.json()["recommendation"]
+        assert rec_obj["optionTier"] == "CONDITIONAL"
+
+        blk = client.post(f"/api/v1/recommendations/{rec_obj['id']}/decision", json={"decision": "approved"})
+        assert blk.status_code == 409
+
+        # Double-transfer prevention on cleared match
+        matches = client.get("/api/v1/recovery/matches").json()["matches"]
+        cement_match = next(m for m in matches if m["material"] == "Cement")
+        first = client.post(f"/api/v1/recovery/matches/{cement_match['id']}/decide", json={"decision": "approved"})
+        assert first.status_code == 200
+        # Match is now consumed (40 bags - 40 = 0), second attempt returns 404 (not in open matches)
+        second = client.post(f"/api/v1/recovery/matches/{cement_match['id']}/decide", json={"decision": "approved"})
+        assert second.status_code == 404
+
+
+def test_complete_e2e_lifecycle_and_restart_persistence(tmp_path, monkeypatch):
+    """Phase 8 lifecycle: Project A -> leftover -> Project B -> calc -> 5 agents -> restart DB verify."""
+    db_path = tmp_path / "workspace_persist.db"
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BUILDCYCLE_SEED_WORKSPACE", "true")
+
+    with TestClient(app) as client:
+        # Step 1-2: Create Project A with purchased material
+        pa = client.post(
+            "/api/v1/projects",
+            json={
+                "name": "Phase 8 Project A",
+                "location": "Ujjain, MP",
+                "area": 2000,
+                "floors": 2,
+                "materials": [{"name": "RapidCement", "unit": "bags", "purchased": 500, "available": 100, "required": 500, "rate": 380}],
+            },
+        ).json()["project"]
+        assert pa["materials"][0]["purchased"] == 500
+
+        # Step 3-4: Complete Project A & record 40 bags verified leftover
+        client.post(
+            f"/api/v1/projects/{pa['id']}/leftover",
+            json={
+                "markCompleted": True,
+                "items": [{
+                    "name": "RapidCement",
+                    "unit": "bags",
+                    "grade": "OPC 53",
+                    "leftoverQty": 40,
+                    "consumedQty": 460,
+                    "conditionStatus": "READY_FOR_REUSE",
+                    "physicalVerified": True,
+                    "authorizationGranted": True,
+                }],
+            },
+        )
+
+        # Step 5-8: Create Project B needing 500 bags -> calculate 40 usable + 460 additional purchase
+        pb = client.post(
+            "/api/v1/projects",
+            json={
+                "name": "Phase 8 Project B",
+                "location": "Bhopal, MP",
+                "area": 2400,
+                "floors": 2,
+                "materials": [{"name": "RapidCement", "unit": "bags", "available": 0, "required": 500, "rate": 380}],
+            },
+        ).json()["project"]
+
+        calc = client.post(
+            "/api/v1/materials/calculate",
+            json={"projectId": pb["id"], "useStoreStock": False},
+        ).json()["items"][0]
+        assert calc["required"] == 500.0
+        assert calc["availableLeftover"] == 40.0
+        assert calc["recommendedNewPurchase"] == 460.0
+
+        # Step 9-11: Run all 5 specialist agents & approve CLEARED recommendation
+        wf = client.post("/api/v1/workflows/run", json={}).json()
+        assert wf["recommendation"]["decision"] == "TRANSFER_AND_REUSE"
+        rec_id = wf["workspaceRecommendation"]["id"]
+        assert client.post(f"/api/v1/recommendations/{rec_id}/decision", json={"decision": "approved"}).status_code == 200
+
+    # Step 12-13: Re-open FastAPI app against same SQLite database (restart persistence check)
+    with TestClient(app) as client2:
+        pa_after = client2.get(f"/api/v1/projects/{pa['id']}").json()
+        assert pa_after["status"] == "completed"
+        pb_after = client2.get(f"/api/v1/projects/{pb['id']}").json()
+        assert pb_after["name"] == "Phase 8 Project B"
+        recs_after = client2.get("/api/v1/recommendations").json()["recommendations"]
+        assert any(r["id"] == rec_id and r["status"] == "approved" for r in recs_after)
