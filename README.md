@@ -301,25 +301,28 @@ python -m pytest backend/tests/ -q          # Database/store tests
 
 ## Deployment
 
-### Render Backend
+### Render Backend (Free Tier)
 - **Root directory:** `.`
 - **Build command:** `pip install -r requirements.txt`
 - **Start command:** `uvicorn src.buildcycle.api.main:app --host 0.0.0.0 --port $PORT` (equivalent to `Procfile`)
 - **Health check path:** `/api/v1/health`
 - **Required environment variables:**
-  - `BACKEND_SHARED_SECRET`: set to the same value as the Forge-side variable (required for Jira routes).
-  - `BUILDCYCLE_DB_PATH`: point at a persistent volume if using Render disk; otherwise data is lost on redeploy.
+  - `BACKEND_SHARED_SECRET`: set to the same value as the Forge-side variable (required for Jira routes). Never commit a real value.
+  - `BUILDCYCLE_DB_PATH`: SQLite file path on the ephemeral filesystem (default `/tmp/buildcycle_app.db`). Data is wiped on spin-down or redeploy.
   - `BUILDCYCLE_SEED_WORKSPACE`: `true` to seed the canonical workspace on startup.
 - **CORS environment variables:**
   - `BUILDCYCLE_CORS_ORIGINS`: Comma-separated list of allowed browser origins. Include your production Vercel URL (for example, `https://<your-vercel-app>.vercel.app`, with no trailing slash) alongside any local origins.
   - `BUILDCYCLE_CORS_ORIGIN_REGEX`: Regular expression for dynamic preview domains (defaults to `^https://.*\.vercel\.app$`).
+- **Free-tier limitations:**
+  - No persistent disk is available on Render's free web-service tier.
+  - The instance spins down after ~15 minutes of inactivity; the first request after spin-down has cold-start latency.
+  - The filesystem is ephemeral: SQLite data (including `jira_project_mappings` and seeded workspace records) is wiped on spin-down or redeploy.
+  - Intended for testing and hackathon demonstrations only.
 
 ### Database persistence
-The backend uses SQLite with WAL mode. The schema (including `jira_project_mappings`) is auto-created on first connection via `backend/app/database/migrations.py`. SQLite is file-based, so on platforms with ephemeral filesystems you must either:
-- set `BUILDCYCLE_DB_PATH` to a persistent mounted volume, or
-- attach a persistent disk to the service.
+The backend uses SQLite with WAL mode. The schema (including `jira_project_mappings`) is auto-created on first connection via `backend/app/database/migrations.py`. SQLite is file-based, so on Render's free tier the database file lives on the ephemeral filesystem and is wiped on spin-down or redeploy.
 
-Without persistent storage, Jira-to-Nexus mappings and seeded workspace data will not survive redeploys.
+Data is NOT guaranteed to persist across restarts. Jira-to-Nexus mappings and seeded workspace data must be re-created after each redeploy if they are needed. For production use with persistent data, attach a persistent disk or use a managed database.
 
 ### Vercel Frontend
 - **Root directory:** `frontend`

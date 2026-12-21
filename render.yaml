@@ -4,6 +4,15 @@
 # this file (or recreate the service with these settings). No deploy is performed
 # by this file; it only codifies the desired Render service state.
 #
+# Render FREE tier notes:
+#   - No persistent disk is available on the free web-service tier.
+#   - The instance spins down after ~15 minutes of inactivity; first request
+#     after spin-down has cold-start latency.
+#   - The filesystem is ephemeral: any SQLite data written during an instance
+#     lifetime is wiped on spin-down or redeploy.
+#   - Jira project mappings and seeded workspace data are NOT guaranteed to
+#     persist. Intended for testing and hackathon demonstrations.
+#
 # Required before first deploy:
 #   - Set BACKEND_SHARED_SECRET in the Render dashboard to the same value used
 #     on the Forge side (forge variables set BACKEND_SHARED_SECRET <secret>).
@@ -26,9 +35,10 @@ services:
         # never commit a real value here.
         required: true
       - key: BUILDCYCLE_DB_PATH
-        # SQLite file path on the persistent disk so mappings/seeded data
-        # survive redeploys (Render disk is mounted at /opt/render/data).
-        value: /opt/render/data/buildcycle_app.db
+        # SQLite file path on Render's ephemeral filesystem. /tmp is writable
+        # during the instance lifetime but wiped on spin-down or redeploy.
+        # Data (including jira_project_mappings) is NOT guaranteed to persist.
+        value: /tmp/buildcycle_app.db
       - key: BUILDCYCLE_SEED_WORKSPACE
         value: "true"
       - key: PORT
@@ -38,9 +48,3 @@ services:
         # frontend origin (e.g. https://<vercel-app>.vercel.app). No URL is
         # assumed or hardcoded here.
         value: ^https://.*\.vercel\.app$
-    # Persistent disk for the file-based SQLite store. Without this, all data
-    # (including jira_project_mappings) is lost on every redeploy.
-    disks:
-      - name: buildcycle-data
-        mountPath: /opt/render/data
-        sizeGiB: 1
