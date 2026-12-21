@@ -33,7 +33,7 @@ services:
         # Required for /api/v1/jira/* routes. Must match the Forge-side
         # BACKEND_SHARED_SECRET variable. Set this in the Render dashboard;
         # never commit a real value here.
-        required: true
+        sync: false
       - key: BUILDCYCLE_DB_PATH
         # SQLite file path on Render's ephemeral filesystem. /tmp is writable
         # during the instance lifetime but wiped on spin-down or redeploy.
