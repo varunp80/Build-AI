@@ -21,6 +21,7 @@ services:
   - type: web
     name: nexus-cycle-ai-backend
     env: python
+    plan: free
     rootDir: .
     # Render runs `pip install -r requirements.txt` in the repo root.
     buildCommand: pip install -r requirements.txt
