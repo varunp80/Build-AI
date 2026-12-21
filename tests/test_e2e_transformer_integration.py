@@ -1005,7 +1005,7 @@ def test_scenario_a_fully_evidenced_transformer_reuse_cleared(monkeypatch, tmp_p
         assert opt_quo["dimensions"]["G2_TECHNICAL"]["status"] == "PASS"
         assert opt_quo["dimensions"]["G2_TECHNICAL"]["evidence_ids"]
 
-        # All five specialist agents executed and completed in shared SQLite agent_runs
+        # All eight specialist agents executed through the main orchestrator workflow
         runs = store.conn.execute("SELECT agent_id, status FROM agent_runs ORDER BY rowid").fetchall()
         executed_agents = {r["agent_id"] for r in runs}
         assert executed_agents == {
@@ -1014,8 +1014,17 @@ def test_scenario_a_fully_evidenced_transformer_reuse_cleared(monkeypatch, tmp_p
             "assess_condition",
             "assess_transfer_authorization",
             "analyse_procurement",
+            "waste_intelligence",
+            "project_risk",
+            "construction_memory",
         }
-        assert all(r["status"] == "COMPLETE" for r in runs)
+        # Core agents 1-5 must complete; agents 6-8 may be PARTIAL with empty workspace data
+        core_agents = {"discover_assets", "assess_interoperability", "assess_condition", "assess_transfer_authorization", "analyse_procurement"}
+        for r in runs:
+            if r["agent_id"] in core_agents:
+                assert r["status"] == "COMPLETE", f"{r['agent_id']} should be COMPLETE, got {r['status']}"
+            else:
+                assert r["status"] in {"COMPLETE", "PARTIAL"}, f"{r['agent_id']} should not FAIL, got {r['status']}"
     finally:
         store.close()
 

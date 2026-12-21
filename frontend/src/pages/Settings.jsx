@@ -178,7 +178,7 @@ export default function Settings() {
               <div className="space-y-4">
                 <SectionCard title="Account" subtitle="Demo workspace identity">
                   <div className="space-y-2.5">
-                    <div className="flex justify-between text-[11px]"><span className="text-slate-400">Workspace</span><span className="font-semibold text-slate-700">BuildCycle Demo</span></div>
+                    <div className="flex justify-between text-[11px]"><span className="text-slate-400">Workspace</span><span className="font-semibold text-slate-700">Nexus Cycle Demo</span></div>
                     <div className="flex justify-between text-[11px]"><span className="text-slate-400">Role</span><span className="font-semibold text-slate-700">{profile.role || '—'}</span></div>
                     <div className="flex justify-between text-[11px]"><span className="text-slate-400">Projects visible</span><span className="font-semibold text-slate-700">{projects.length}</span></div>
                     <div className="flex justify-between text-[11px]"><span className="text-slate-400">Plan</span><Badge tone="info">Hackathon demo</Badge></div>

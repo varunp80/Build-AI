@@ -133,6 +133,18 @@ async def test_every_specialist_is_independently_callable_over_mcp(env):
             equipment_ids=[],
             project_ids=[],
         ),
+        "waste_intelligence": request(
+            "waste_intelligence",
+            project_ids=["PRJ-001"],
+        ),
+        "project_risk": request(
+            "project_risk",
+            project_ids=["PRJ-001"],
+        ),
+        "construction_memory": request(
+            "construction_memory",
+            project_ids=["PRJ-001"],
+        ),
     }
     for idx, agent_id in enumerate(AGENT_IDS, start=100):
         response = await _call(env, agent_id, requests[agent_id], msg_id=idx)

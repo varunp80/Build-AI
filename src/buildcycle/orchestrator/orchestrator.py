@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime
+import concurrent.futures
 import json
+import sqlite3
 from uuid import uuid4
 
 from buildcycle.kernel import (
@@ -56,6 +58,55 @@ class Orchestrator:
         self.invoke = tool_invoker
         self.max_followups = 2
         self.max_parallel = 4
+
+    def _run_agents_parallel(self, agent_calls: list[tuple[str, dict]]) -> list[dict]:
+        """Run independent agent calls in parallel using ThreadPoolExecutor.
+
+        Each call executes in its own thread via self.invoke(), which internally
+        manages its own event loop for async agent dispatch. Individual failures
+        are captured as error dicts rather than raising, so a single agent
+        failure does not crash the workflow.
+
+        Args:
+            agent_calls: List of (agent_id, arguments_dict) tuples.
+
+        Returns:
+            List of result dicts in the same order as agent_calls.
+        """
+        if not agent_calls:
+            return []
+
+        results: list[dict | None] = [None] * len(agent_calls)
+
+        def _call(index: int, agent_id: str, args: dict) -> None:
+            try:
+                result = self.invoke(agent_id, args)
+                if isinstance(result, dict):
+                    results[index] = result
+                else:
+                    results[index] = {
+                        "error_code": "INVALID_RESULT",
+                        "message": str(result),
+                        "retryable": False,
+                    }
+            except Exception as exc:  # noqa: BLE001 - capture and continue
+                results[index] = {
+                    "error_code": "AGENT_FAILURE",
+                    "message": str(exc),
+                    "retryable": False,
+                }
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(agent_calls)) as pool:
+            futures = [
+                pool.submit(_call, i, agent_id, args)
+                for i, (agent_id, args) in enumerate(agent_calls)
+            ]
+            concurrent.futures.wait(futures)
+
+        return [
+            r if r is not None else {"error_code": "AGENT_FAILURE", "message": "Unknown error", "retryable": False}
+            for r in results
+        ]
 
     def run(self, input_data: dict) -> FinalRecommendation:
         """Execute the full orchestration flow."""
@@ -230,12 +281,21 @@ class Orchestrator:
             deadline_ms=90000
         ).model_dump()
 
-        # Invoke in parallel (simulated sequentially here)
-        discover_result = self.invoke("discover_assets", discover_req)
-        procure_result = self.invoke("analyse_procurement", procure_req)
+        # Invoke independent agents in parallel (Phase 2 initial group: all 5 agents)
+        waste_req = self._build_waste_intelligence_request(state)
+        risk_req = self._build_project_risk_request(state)
+        memory_req = self._build_construction_memory_request(state)
 
-        state.agent_results["discover_assets"] = AgentResult(**discover_result) if isinstance(discover_result, dict) else discover_result
-        state.agent_results["analyse_procurement"] = AgentResult(**procure_result) if isinstance(procure_result, dict) else procure_result
+        agent_calls = [
+            ("discover_assets", discover_req),
+            ("analyse_procurement", procure_req),
+            ("waste_intelligence", waste_req),
+            ("project_risk", risk_req),
+            ("construction_memory", memory_req),
+        ]
+        results = self._run_agents_parallel(agent_calls)
+        for (agent_id, _), result in zip(agent_calls, results):
+            state.agent_results[agent_id] = AgentResult(**result) if isinstance(result, dict) else result
 
         # Extract candidates and procurement options
         if state.agent_results["discover_assets"].status != "FAILED":
@@ -446,13 +506,12 @@ class Orchestrator:
 
             # Run three agents in parallel
             agents_to_run = [
-                ("assess_interoperability", self._build_interop_request(state, eq_id, mandatory_items, req_items)),
-                ("assess_condition", self._build_condition_request(state, eq_id)),
-                ("assess_transfer_authorization", self._build_auth_request(state, eq_id)),
+                ("assess_interoperability", self._build_interop_request(state, eq_id, mandatory_items, req_items).model_dump()),
+                ("assess_condition", self._build_condition_request(state, eq_id).model_dump()),
+                ("assess_transfer_authorization", self._build_auth_request(state, eq_id).model_dump()),
             ]
-
-            for agent_name, agent_req in agents_to_run:
-                result = self.invoke(agent_name, agent_req.model_dump())
+            results = self._run_agents_parallel(agents_to_run)
+            for (agent_name, _), result in zip(agents_to_run, results):
                 state.agent_results[f"{agent_name}-{eq_id}"] = AgentResult(**result) if isinstance(result, dict) else result
 
         # Also assess procurement G2
@@ -562,6 +621,194 @@ class Orchestrator:
             data_origin=DataOrigin.SYNTHETIC,
             deadline_ms=90000
         )
+
+    # ------------------------------------------------------------------
+    # Workspace data access for agents 6-8 (waste, risk, memory)
+    # ------------------------------------------------------------------
+
+    def _get_workspace_conn(self) -> sqlite3.Connection | None:
+        """Get the workspace SQLite connection from the invoker, if available.
+
+        The DispatcherToolInvoker shares a BuildCycleStore (raw_store) whose
+        connection also holds the workspace tables (workspace_materials,
+        workspace_recovery_items, workspace_projects, consumption_feedback,
+        agent_runs).  Guarded so the orchestrator works with mock invokers in
+        tests where raw_store is absent.
+        """
+        raw_store = getattr(self.invoke, "raw_store", None)
+        if raw_store is not None:
+            return getattr(raw_store, "conn", None)
+        return None
+
+    def _workspace_query(self, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
+        """Execute a read-only SQL query against the workspace DB and return rows as dicts."""
+        conn = self._get_workspace_conn()
+        if conn is None:
+            return []
+        try:
+            rows = conn.execute(sql, params).fetchall()
+            return [dict(r) for r in rows]
+        except sqlite3.Error:
+            return []
+
+    def _material_to_agent_dict(self, row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": row.get("id"),
+            "project_id": row.get("project_id"),
+            "name": row.get("name"),
+            "unit": row.get("unit"),
+            "required_qty": float(row.get("required_qty") or 0),
+            "planned_qty": float(row.get("required_qty") or 0),
+            "consumed_qty": float(row.get("consumed_qty") or 0),
+            "actual_qty": float(row.get("actual_qty") or 0),
+            "leftover_qty": float(row.get("leftover_qty") or 0),
+            "rate": float(row.get("rate") or 0),
+            "condition_status": "INSPECTION_REQUIRED",
+            "physical_verified": False,
+            "evidence_ids": [],
+        }
+
+    def _recovery_to_agent_dict(self, row: dict[str, Any]) -> dict[str, Any]:
+        evidence_ids: list[str] = []
+        raw = row.get("evidence_ids_json") or row.get("evidence_ids") or "[]"
+        if isinstance(raw, str):
+            try:
+                evidence_ids = json.loads(raw)
+            except json.JSONDecodeError:
+                evidence_ids = []
+        elif isinstance(raw, list):
+            evidence_ids = [str(e) for e in raw]
+        return {
+            "id": row.get("id"),
+            "kind": row.get("kind"),
+            "project_id": row.get("project_id"),
+            "material_name": row.get("material_name"),
+            "unit": row.get("unit"),
+            "quantity": float(row.get("quantity") or 0),
+            "rate": float(row.get("rate") or 0),
+            "condition_status": row.get("condition_status") or "INSPECTION_REQUIRED",
+            "physical_verified": bool(row.get("physical_verified")),
+            "authorization_granted": bool(row.get("authorization_granted")),
+            "evidence_ids": evidence_ids,
+        }
+
+    def _row_to_project_dict(self, row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": row.get("id"),
+            "name": row.get("name"),
+            "materials": [],  # populated by caller from workspace_materials
+        }
+
+    def _build_waste_intelligence_request(self, state: OrchestratorState) -> dict[str, Any]:
+        """Build a waste_intelligence AgentRequest backed by real workspace material data."""
+        project_ids = [state.intake["receiving_project_id"]]
+        materials: list[dict[str, Any]] = []
+        for row in self._workspace_query(
+            "SELECT * FROM workspace_materials WHERE project_id IN (%s)" % ",".join("?" for _ in project_ids),
+            tuple(project_ids),
+        ):
+            materials.append(self._material_to_agent_dict(row))
+
+        return {
+            "task_id": f"task-waste-{state.request_id}",
+            "correlation_id": state.request_id,
+            "idempotency_key": f"waste-{state.request_id}",
+            "agent_id": "waste_intelligence",
+            "option_type": OptionType.NONE,
+            "equipment_ids": [],
+            "project_ids": project_ids,
+            "requirement_refs": [],
+            "supplier_ids": [],
+            "quotation_ids": [],
+            "specific_questions": [],
+            "evidence_scope": state.intake.get("evidence_scope", []),
+            "constraints": {"as_of_date": state.intake.get("as_of_date") or date.today().isoformat(), "materials": materials},
+            "data_origin": DataOrigin.SYNTHETIC,
+            "deadline_ms": 90000,
+        }
+
+    def _build_project_risk_request(self, state: OrchestratorState) -> dict[str, Any]:
+        """Build a project_risk AgentRequest backed by real workspace recovery/recommendation data."""
+        project_ids = [state.intake["receiving_project_id"]]
+        recovery_rows = self._workspace_query("SELECT * FROM workspace_recovery_items")
+        recovery_items = [self._recovery_to_agent_dict(r) for r in recovery_rows]
+        rec_rows = self._workspace_query("SELECT * FROM workspace_recommendations")
+        recommendations = [dict(r) for r in rec_rows]
+
+        gate_statuses: dict[str, str] = {}
+        for item in recovery_items:
+            g1 = "PASS" if item.get("physical_verified") else "UNRESOLVED"
+            cs = item.get("condition_status", "")
+            g3 = "PASS" if cs == "READY_FOR_REUSE" else ("FAIL" if cs == "NOT_RECOMMENDED" else "UNRESOLVED")
+            g4 = "PASS" if item.get("authorization_granted") else "UNRESOLVED"
+            for gid, val in (("G1_AVAILABILITY", g1), ("G3_CONDITION", g3), ("G4_AUTHORIZATION", g4)):
+                prev = gate_statuses.get(gid)
+                if prev is None or val in ("FAIL", "UNRESOLVED"):
+                    gate_statuses[gid] = val
+
+        return {
+            "task_id": f"task-risk-{state.request_id}",
+            "correlation_id": state.request_id,
+            "idempotency_key": f"risk-{state.request_id}",
+            "agent_id": "project_risk",
+            "option_type": OptionType.NONE,
+            "equipment_ids": [],
+            "project_ids": project_ids,
+            "requirement_refs": [],
+            "supplier_ids": [],
+            "quotation_ids": [],
+            "specific_questions": [],
+            "evidence_scope": state.intake.get("evidence_scope", []),
+            "constraints": {
+                "as_of_date": state.intake.get("as_of_date") or date.today().isoformat(),
+                "recovery_items": recovery_items,
+                "recommendations": recommendations,
+                "gate_statuses": gate_statuses,
+                "equipment_conditions": [],
+            },
+            "data_origin": DataOrigin.SYNTHETIC,
+            "deadline_ms": 90000,
+        }
+
+    def _build_construction_memory_request(self, state: OrchestratorState) -> dict[str, Any]:
+        """Build a construction_memory AgentRequest backed by real workspace surplus/feedback data."""
+        project_ids = [state.intake["receiving_project_id"]]
+        avail_rows = self._workspace_query(
+            "SELECT * FROM workspace_recovery_items WHERE kind = 'AVAILABLE' AND quantity > 0"
+        )
+        recovery_items = [self._recovery_to_agent_dict(r) for r in avail_rows]
+
+        proj_rows = self._workspace_query(
+            "SELECT * FROM workspace_projects WHERE id IN (%s)" % ",".join("?" for _ in project_ids),
+            tuple(project_ids),
+        )
+        projects = [self._row_to_project_dict(r) for r in proj_rows]
+
+        fb_rows = self._workspace_query("SELECT * FROM consumption_feedback")
+        consumption_feedback = [dict(r) for r in fb_rows]
+
+        return {
+            "task_id": f"task-memory-{state.request_id}",
+            "correlation_id": state.request_id,
+            "idempotency_key": f"memory-{state.request_id}",
+            "agent_id": "construction_memory",
+            "option_type": OptionType.NONE,
+            "equipment_ids": [],
+            "project_ids": project_ids,
+            "requirement_refs": [],
+            "supplier_ids": [],
+            "quotation_ids": [],
+            "specific_questions": [],
+            "evidence_scope": state.intake.get("evidence_scope", []),
+            "constraints": {
+                "as_of_date": state.intake.get("as_of_date") or date.today().isoformat(),
+                "recovery_items": recovery_items,
+                "projects": projects,
+                "consumption_feedback": consumption_feedback,
+            },
+            "data_origin": DataOrigin.SYNTHETIC,
+            "deadline_ms": 90000,
+        }
 
     def _phase_validate(self, state: OrchestratorState):
         """Phase 5: Validate all agent results."""
@@ -1223,6 +1470,10 @@ class Orchestrator:
             data_origins=[DataOrigin.SYNTHETIC]
         )
 
+        # ---- Unified Construction Intelligence Engine (Stage 4) ----
+        # Integrate all 8 agents into a structured final recommendation.
+        rec = self._build_unified_recommendation(state, rec)
+
         schema_result = self.invoke("validate_schema", {
             "schema_ref": "FinalRecommendation",
             "instance": rec.model_dump(mode="json"),
@@ -1234,6 +1485,418 @@ class Orchestrator:
             rec = validate_and_downgrade(rec)
 
         return rec
+
+    # ------------------------------------------------------------------
+    # Unified Construction Intelligence Engine - Stage 4
+    # ------------------------------------------------------------------
+
+    def _find_agent_result(self, state: OrchestratorState, agent_id: str) -> Any:
+        """Find an agent result by agent_id, trying plain key first then prefixed keys.
+
+        Agents 2-4 (interoperability, condition, authorization) are stored under
+        suffixed keys like ``assess_interoperability-EQ-TX-2500-01`` in Phase 5,
+        so we must fall back to a prefix match when the plain key is absent.
+        """
+        result = state.agent_results.get(agent_id)
+        if result is not None:
+            return result
+        for key, value in state.agent_results.items():
+            if key.startswith(agent_id + "-"):
+                return value
+        return None
+
+    def _build_unified_recommendation(self, state: OrchestratorState, rec: FinalRecommendation) -> FinalRecommendation:
+        """Integrate all 8 agent results into a structured final recommendation.
+
+        Translates raw agent outputs into meaningful decision inputs with
+        financial calculation integrity, risk aggregation, and evidence
+        traceability.  Never double-counts reuse savings and cost avoidance;
+        never treats estimated savings as realized.
+        """
+        agents: dict[str, Any] = {
+            agent_id: self._find_agent_result(state, agent_id)
+            for agent_id in (
+                "discover_assets",
+                "assess_interoperability",
+                "assess_condition",
+                "assess_transfer_authorization",
+                "analyse_procurement",
+                "waste_intelligence",
+                "project_risk",
+                "construction_memory",
+            )
+        }
+
+        # Build structured summaries per agent group.
+        waste_summary = self._build_waste_summary(agents)
+        memory_summary = self._build_memory_summary(agents)
+        risk_summary = self._build_risk_summary(agents)
+        financial = self._build_financial_intelligence(state, agents, rec)
+        tech_validation = self._build_technical_validation(agents)
+
+        # Assign to recommendation fields.
+        rec.waste_intelligence_summary = waste_summary
+        rec.construction_memory_summary = memory_summary
+        rec.project_risk_summary = risk_summary
+        rec.financial_intelligence = financial
+        rec.technical_validation_summary = tech_validation
+
+        # Agent contribution summaries with evidence traceability.
+        rec.agent_contributions = self._build_agent_contributions(agents)
+
+        # Aggregate structured risks into outstanding_risks (strings).
+        if risk_summary and risk_summary.get("risk_register"):
+            for entry in risk_summary["risk_register"]:
+                risk_str = (
+                    f"{entry.get('risk_id', 'RISK')}: {entry.get('description', '')} "
+                    f"(score={entry.get('score', 0)}, category={entry.get('category', 'n/a')})"
+                )
+                if risk_str not in rec.outstanding_risks:
+                    rec.outstanding_risks.append(risk_str)
+
+        # Collect evidence IDs from all non-failed agents.
+        rec.evidence_ids = self._collect_evidence_from_agents(agents, rec.evidence_ids)
+
+        return rec
+
+    def _build_waste_summary(self, agents: dict[str, Any]) -> dict | None:
+        """Build structured waste intelligence summary from agent 6."""
+        result = agents.get("waste_intelligence")
+        if not result or result.status == "FAILED":
+            return None
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        waste_records = payload.get("waste_records", [])
+        total_impact = payload.get("total_cost_impact", 0.0)
+        root_cause_summary = payload.get("root_cause_summary", {})
+        recommendations = payload.get("recommendations", [])
+
+        # Sum potential savings from recommendations (estimated, not realized).
+        reduction_potential = 0.0
+        for rec_item in recommendations:
+            if isinstance(rec_item, dict):
+                reduction_potential += float(rec_item.get("potential_savings", 0) or 0)
+
+        return {
+            "agent_id": "waste_intelligence",
+            "status": result.status,
+            "waste_records_count": len(waste_records),
+            "total_cost_impact_verified": round(float(total_impact or 0), 2),
+            "cost_impact_currency": "USD",
+            "root_cause_summary": root_cause_summary,
+            "recommendations": recommendations,
+            "waste_reduction_potential_estimated": round(reduction_potential, 2),
+            "evidence_ids": sorted({eid for wr in waste_records for eid in wr.get("evidence_ids", [])}),
+            "missing_information": result.missing_information,
+            "errors": result.errors,
+            "run_notes": result.run_notes,
+        }
+
+    def _build_memory_summary(self, agents: dict[str, Any]) -> dict | None:
+        """Build structured construction memory summary from agent 8."""
+        result = agents.get("construction_memory")
+        if not result or result.status == "FAILED":
+            return None
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        reuse_opportunities = payload.get("reuse_opportunities", [])
+        learning_feedback = payload.get("learning_feedback", [])
+        total_estimated_savings = payload.get("total_estimated_savings", 0.0)
+
+        return {
+            "agent_id": "construction_memory",
+            "status": result.status,
+            "reuse_opportunities_count": len(reuse_opportunities),
+            "reuse_opportunities": reuse_opportunities,
+            "total_estimated_savings": round(float(total_estimated_savings or 0), 2),
+            "savings_status": "ESTIMATED_NOT_REALIZED",
+            "learning_feedback": learning_feedback,
+            "evidence_ids": sorted({
+                eid
+                for opp in reuse_opportunities
+                for eid in opp.get("evidence_ids", [])
+            } | {
+                eid
+                for fb in learning_feedback
+                for eid in fb.get("evidence_ids", [])
+            }),
+            "missing_information": result.missing_information,
+            "errors": result.errors,
+            "run_notes": result.run_notes,
+        }
+
+    def _build_risk_summary(self, agents: dict[str, Any]) -> dict | None:
+        """Build structured project risk summary from agent 7."""
+        result = agents.get("project_risk")
+        if not result or result.status == "FAILED":
+            return None
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        risk_register = payload.get("risk_register", [])
+
+        return {
+            "agent_id": "project_risk",
+            "status": result.status,
+            "risk_register": risk_register,
+            "overall_risk_score": payload.get("overall_risk_score", 0.0),
+            "risk_by_category": payload.get("risk_by_category", {}),
+            "top_risks": payload.get("top_risks", []),
+            "evidence_ids": sorted({eid for entry in risk_register for eid in entry.get("evidence_ids", [])}),
+            "missing_information": result.missing_information,
+            "errors": result.errors,
+            "run_notes": result.run_notes,
+        }
+
+    def _build_financial_intelligence(
+        self, state: OrchestratorState, agents: dict[str, Any], rec: FinalRecommendation
+    ) -> dict | None:
+        """Build combined financial intelligence with calculation integrity.
+
+        Rules:
+        - Never treat estimated savings as realized savings.
+        - Never double-count reuse savings and cost avoidance.
+        - Never mix procurement cost with waste-related financial impact.
+        - Distinguish verified financial values from agent estimates.
+        - Preserve original financial units and currencies.
+        """
+        procurement = agents.get("analyse_procurement")
+        waste = agents.get("waste_intelligence")
+        memory = agents.get("construction_memory")
+
+        # --- Verified procurement cost (from agent 5) ---
+        procurement_cost = 0.0
+        currency = "USD"
+        if procurement and procurement.status != "FAILED":
+            payload = procurement.payload if isinstance(procurement.payload, dict) else {}
+            cost_schedule = payload.get("cost_schedule")
+            if isinstance(cost_schedule, dict):
+                total_cost = cost_schedule.get("outputs", {}).get("total_cost")
+                if total_cost is not None:
+                    procurement_cost = float(total_cost)
+                    currency = cost_schedule.get("outputs", {}).get("currency", currency)
+
+        # --- Estimated reuse savings (from agent 8) - ESTIMATED ONLY ---
+        reuse_savings_estimated = 0.0
+        if memory and memory.status != "FAILED":
+            payload = memory.payload if isinstance(memory.payload, dict) else {}
+            reuse_savings_estimated = float(payload.get("total_estimated_savings", 0) or 0)
+
+        # --- Verified waste impact (from agent 6) ---
+        waste_cost_impact_verified = 0.0
+        if waste and waste.status != "FAILED":
+            payload = waste.payload if isinstance(waste.payload, dict) else {}
+            waste_cost_impact_verified = float(payload.get("total_cost_impact", 0) or 0)
+
+        # --- Estimated waste reduction potential (from agent 6 recommendations) ---
+        waste_reduction_potential_estimated = 0.0
+        if waste and waste.status != "FAILED":
+            payload = waste.payload if isinstance(waste.payload, dict) else {}
+            for rec_item in payload.get("recommendations", []):
+                if isinstance(rec_item, dict):
+                    waste_reduction_potential_estimated += float(rec_item.get("potential_savings", 0) or 0)
+
+        # --- Cost avoidance: waste reduction only (NOT reuse savings, to avoid double-counting) ---
+        cost_avoidance_estimated = round(waste_reduction_potential_estimated, 2)
+
+        # --- Totals ---
+        total_verified_impact = round(procurement_cost + waste_cost_impact_verified, 2)
+        total_estimated_savings = round(reuse_savings_estimated + waste_reduction_potential_estimated, 2)
+        net_position_estimated = round(procurement_cost - reuse_savings_estimated - waste_reduction_potential_estimated, 2)
+
+        # --- Build calculation notes ---
+        notes = (
+            f"Procurement cost {procurement_cost:.2f} {currency} from supplier quotations (verified). "
+            f"Reuse savings {reuse_savings_estimated:.2f} {currency} estimated from construction memory (NOT realized). "
+            f"Waste cost impact {waste_cost_impact_verified:.2f} {currency} verified from material variance records. "
+            f"Waste reduction potential {waste_reduction_potential_estimated:.2f} {currency} estimated from recommendations. "
+            "Reuse savings and waste reduction potential are tracked separately to avoid double-counting."
+        )
+
+        return {
+            "agent_contributors": ["analyse_procurement", "waste_intelligence", "construction_memory"],
+            "procurement_cost_verified": round(procurement_cost, 2),
+            "procurement_cost_currency": currency,
+            "reuse_savings_estimated": round(reuse_savings_estimated, 2),
+            "reuse_savings_currency": currency,
+            "reuse_savings_realized": 0.0,
+            "reuse_savings_status": "ESTIMATED_NOT_REALIZED",
+            "waste_cost_impact_verified": round(waste_cost_impact_verified, 2),
+            "waste_cost_impact_currency": currency,
+            "waste_reduction_potential_estimated": round(waste_reduction_potential_estimated, 2),
+            "waste_reduction_potential_currency": currency,
+            "cost_avoidance_estimated": cost_avoidance_estimated,
+            "cost_avoidance_currency": currency,
+            "cost_avoidance_note": "Derived from waste reduction recommendations only; reuse savings tracked separately.",
+            "total_verified_financial_impact": total_verified_impact,
+            "total_verified_financial_impact_currency": currency,
+            "total_estimated_savings_potential": total_estimated_savings,
+            "total_estimated_savings_potential_currency": currency,
+            "net_financial_position_estimated": net_position_estimated,
+            "net_financial_position_currency": currency,
+            "double_counting_avoided": True,
+            "calculation_notes": notes,
+        }
+
+    def _build_technical_validation(self, agents: dict[str, Any]) -> dict | None:
+        """Build technical validation summary across G1-G4 gates from agents 1-5."""
+        dims: dict[str, dict[str, Any]] = {}
+
+        # Agent 1: discover_assets → G1 availability evidence
+        discover = agents.get("discover_assets")
+        if discover and discover.status != "FAILED":
+            dims["G1_AVAILABILITY"] = {
+                "source_agent": "discover_assets",
+                "status": "ASSESSED",
+                "evidence_ids": sorted({eid for gf in discover.gate_findings for eid in getattr(gf, "evidence_ids", [])}),
+                "missing_items": [mi.get("item", "") for mi in discover.missing_information],
+            }
+
+        # Agent 2: assess_interoperability → G2 technical
+        interop = agents.get("assess_interoperability")
+        if interop and interop.status != "FAILED":
+            dims["G2_TECHNICAL"] = {
+                "source_agent": "assess_interoperability",
+                "status": "ASSESSED",
+                "evidence_ids": sorted({eid for gf in interop.gate_findings for eid in getattr(gf, "evidence_ids", [])}),
+                "missing_items": [mi.get("item", "") for mi in interop.missing_information],
+            }
+
+        # Agent 3: assess_condition → G3 condition
+        condition = agents.get("assess_condition")
+        if condition and condition.status != "FAILED":
+            dims["G3_CONDITION"] = {
+                "source_agent": "assess_condition",
+                "status": "ASSESSED",
+                "evidence_ids": sorted({eid for gf in condition.gate_findings for eid in getattr(gf, "evidence_ids", [])}),
+                "missing_items": [mi.get("item", "") for mi in condition.missing_information],
+            }
+
+        # Agent 4: assess_transfer_authorization → G4 authorization
+        auth = agents.get("assess_transfer_authorization")
+        if auth and auth.status != "FAILED":
+            dims["G4_AUTHORIZATION"] = {
+                "source_agent": "assess_transfer_authorization",
+                "status": "ASSESSED",
+                "evidence_ids": sorted({eid for gf in auth.gate_findings for eid in getattr(gf, "evidence_ids", [])}),
+                "missing_items": [mi.get("item", "") for mi in auth.missing_information],
+            }
+
+        # Agent 5: analyse_procurement → C_COMMERCIAL
+        procure = agents.get("analyse_procurement")
+        if procure and procure.status != "FAILED":
+            dims["C_COMMERCIAL"] = {
+                "source_agent": "analyse_procurement",
+                "status": "ASSESSED",
+                "evidence_ids": sorted({eid for gf in procure.gate_findings for eid in getattr(gf, "evidence_ids", [])}),
+                "missing_items": [mi.get("item", "") for mi in procure.missing_information],
+            }
+
+        # Also add agents 6-8 as C_COMMERCIAL contributors
+        for agent_id in ("waste_intelligence", "project_risk", "construction_memory"):
+            result = agents.get(agent_id)
+            if result and result.status != "FAILED":
+                if "C_COMMERCIAL" not in dims:
+                    dims["C_COMMERCIAL"] = {
+                        "source_agent": "multiple",
+                        "status": "ASSESSED",
+                        "evidence_ids": [],
+                        "missing_items": [],
+                    }
+                dims["C_COMMERCIAL"]["evidence_ids"] = sorted(
+                    set(dims["C_COMMERCIAL"]["evidence_ids"])
+                    | {eid for gf in result.gate_findings for eid in getattr(gf, "evidence_ids", [])}
+                )
+                dims["C_COMMERCIAL"]["missing_items"].extend(
+                    mi.get("item", "") for mi in result.missing_information
+                )
+
+        if not dims:
+            return None
+
+        # Determine overall validation: any FAILED gate means validation incomplete.
+        any_failed = any(
+            d.get("status") == "FAILED" for d in dims.values()
+        )
+        any_unresolved = any(
+            not d.get("evidence_ids") for d in dims.values()
+        )
+
+        return {
+            "gates": dims,
+            "validation_complete": not any_failed and not any_unresolved,
+            "any_gate_failed": any_failed,
+            "missing_evidence": any_unresolved,
+            "financial_override_blocked": True,
+            "note": "Financial savings never override mandatory safety, technical, or authorization gates.",
+        }
+
+    def _build_agent_contributions(self, agents: dict[str, Any]) -> list[dict]:
+        """Build per-agent contribution summaries with evidence traceability."""
+        contributions = []
+        for agent_id in (
+            "discover_assets",
+            "assess_interoperability",
+            "assess_condition",
+            "assess_transfer_authorization",
+            "analyse_procurement",
+            "waste_intelligence",
+            "project_risk",
+            "construction_memory",
+        ):
+            result = agents.get(agent_id)
+            if result is None:
+                continue
+            evidence_ids: set[str] = set()
+            for gf in result.gate_findings:
+                evidence_ids.update(getattr(gf, "evidence_ids", []))
+            # Agent-specific payload evidence
+            payload = result.payload if isinstance(result.payload, dict) else {}
+            if agent_id == "waste_intelligence":
+                for wr in payload.get("waste_records", []):
+                    evidence_ids.update(wr.get("evidence_ids", []))
+            elif agent_id == "construction_memory":
+                for opp in payload.get("reuse_opportunities", []):
+                    evidence_ids.update(opp.get("evidence_ids", []))
+                for fb in payload.get("learning_feedback", []):
+                    evidence_ids.update(fb.get("evidence_ids", []))
+            elif agent_id == "project_risk":
+                for entry in payload.get("risk_register", []):
+                    evidence_ids.update(entry.get("evidence_ids", []))
+
+            contributions.append({
+                "agent_id": agent_id,
+                "status": result.status,
+                "data_origin": str(result.data_origin),
+                "evidence_ids": sorted(evidence_ids),
+                "evidence_count": len(evidence_ids),
+                "gate_findings_count": len(result.gate_findings),
+                "missing_information_count": len(result.missing_information),
+                "errors_count": len(result.errors),
+                "has_errors": len(result.errors) > 0,
+                "run_notes": result.run_notes,
+            })
+        return contributions
+
+    def _collect_evidence_from_agents(
+        self, agents: dict[str, Any], existing: list[str]
+    ) -> list[str]:
+        """Collect all evidence IDs from non-failed agents into the existing list."""
+        evidence = set(existing)
+        for agent_id, result in agents.items():
+            if result is None or result.status == "FAILED":
+                continue
+            for gf in result.gate_findings:
+                evidence.update(getattr(gf, "evidence_ids", []))
+            payload = result.payload if isinstance(result.payload, dict) else {}
+            if agent_id == "waste_intelligence":
+                for wr in payload.get("waste_records", []):
+                    evidence.update(wr.get("evidence_ids", []))
+            elif agent_id == "construction_memory":
+                for opp in payload.get("reuse_opportunities", []):
+                    evidence.update(opp.get("evidence_ids", []))
+                for fb in payload.get("learning_feedback", []):
+                    evidence.update(fb.get("evidence_ids", []))
+            elif agent_id == "project_risk":
+                for entry in payload.get("risk_register", []):
+                    evidence.update(entry.get("evidence_ids", []))
+        return sorted(evidence)
 
     def _build_failure_recommendation(self, state: OrchestratorState, error: str) -> FinalRecommendation:
         """Build a useful failure response per Part 2 Section 14."""
@@ -1297,7 +1960,6 @@ class Orchestrator:
         )
 
         rec_id = f"REC-F-{state.request_id[:8].upper().replace('-', '')}"
-        print(f"DEBUG: recommendation_id = {rec_id}")
         return FinalRecommendation(
             recommendation_id=rec_id,
             request_id=state.request_id,

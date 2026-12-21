@@ -39,7 +39,7 @@ apiClient.interceptors.response.use(
         ? `Network/CORS error reaching FastAPI backend (${API_BASE_URL})`
         : error.message) ||
       'Backend request failed';
-    console.error('[BuildCycle API]', error.config?.method?.toUpperCase(), error.config?.url, message, error);
+    console.error('[Nexus Cycle API]', error.config?.method?.toUpperCase(), error.config?.url, message, error);
     const normalized = new Error(message);
     normalized.status = error.response?.status ?? null;
     normalized.detail = rawDetail ?? null;
@@ -123,5 +123,14 @@ export const api = {
 
   waste: {
     analyse: () => apiClient.get('/api/v1/waste/analyse'),
+    intelligence: (payload) => apiClient.post('/api/v1/waste/intelligence', payload),
+  },
+
+  risk: {
+    assess: (payload) => apiClient.post('/api/v1/risk/assess', payload),
+  },
+
+  construction: {
+    memory: (payload) => apiClient.post('/api/v1/construction/memory', payload),
   },
 };

@@ -29,6 +29,9 @@ _NON_MATCH = {"MISMATCH", "UNCHECKED", "UNVERIFIABLE", "CONFLICTING", "WITHIN_TO
 
 async def run_assess_interoperability(request: dict[str, Any], tool_ctx) -> dict[str, Any]:
     req_dict = deepcopy(request)
+    # Strip wrapper-injected retry fields that are not part of AgentRequest.
+    req_dict.pop("_instruction", None)
+    req_dict.pop("_validation_errors", None)
     # Permit an ergonomic top-level comparison_bundle for local/dev calls; the
     # canonical location is constraints.comparison_bundle.
     top_bundle = req_dict.pop("comparison_bundle", None)

@@ -106,7 +106,7 @@ export default function AgentCenter() {
     <div className="fade-up">
       <PageHeader
         title="AI Agent Center"
-        subtitle="Execute the real 5-agent orchestrator via FastAPI, inspect Dev 1 SQLite runs, gate findings, and EV-* evidence."
+        subtitle="Execute the real 8-agent orchestrator via FastAPI, inspect Dev 1 SQLite runs, gate findings, and EV-* evidence."
         badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Live 5-Agent Orchestrator' : 'Offline'}</DemoTag>}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -122,7 +122,7 @@ export default function AgentCenter() {
             </select>
             <button onClick={executeWorkflow} disabled={running} className="btn-primary shrink-0">
               {running ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}
-              {running ? 'Running 5 Agents…' : 'Run Full Agent Workflow'}
+              {running ? 'Running 8 Agents…' : 'Run Full Agent Workflow'}
             </button>
           </div>
         }
@@ -266,7 +266,7 @@ export default function AgentCenter() {
         <SectionCard
           className="xl:col-span-7"
           title="Multi-Agent Pipeline"
-          subtitle="MCP Dispatcher -> 5 Specialist Agents -> Decision Engine & Safety Gates"
+          subtitle="MCP Dispatcher -> 8 Specialist Agents -> Decision Engine & Safety Gates"
           action={<Badge tone={running ? 'info' : 'success'} dot>{running ? 'Executing Orchestrator' : 'Ready'}</Badge>}
         >
           <WorkflowDiagram
@@ -307,7 +307,7 @@ export default function AgentCenter() {
           <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
             {runList.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400">
-                Click "Run Full Agent Workflow" to execute all 5 specialist agents against Dev 1 SQLite.
+                Click "Run Full Agent Workflow" to execute all 8 specialist agents against Dev 1 SQLite.
               </div>
             ) : (
               runList.map((run) => (

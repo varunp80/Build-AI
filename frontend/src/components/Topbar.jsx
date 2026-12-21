@@ -27,15 +27,18 @@ import { navSections } from './Sidebar';
 const pageMeta = {
   '/': { title: 'Dashboard', section: 'Main' },
   '/projects': { title: 'Projects', section: 'Main' },
-  '/historical': { title: 'Historical Intelligence', section: 'Main' },
   '/materials': { title: 'Material Intelligence', section: 'Main' },
-  '/agents': { title: 'AI Agent Center', section: 'Main' },
-  '/procurement': { title: 'Smart Procurement', section: 'Operations' },
+  '/waste': { title: 'Waste Intelligence', section: 'Main' },
+  '/memory': { title: 'Construction Memory', section: 'Main' },
+  '/procurement': { title: 'Procurement', section: 'Operations' },
+  '/recommendations': { title: 'AI Recommendations', section: 'Operations' },
+  '/atlassian': { title: 'Atlassian Integration', section: 'System' },
+  '/settings': { title: 'Settings', section: 'System' },
+  '/historical': { title: 'Historical Intelligence', section: 'Analytics' },
+  '/agents': { title: 'AI Agent Center', section: 'Operations' },
   '/recovery': { title: 'Material Recovery', section: 'Operations' },
-  '/waste': { title: 'Waste Intelligence', section: 'Operations' },
   '/decisions': { title: 'Decision Center', section: 'Operations' },
   '/reports': { title: 'Reports & Analytics', section: 'Analytics' },
-  '/settings': { title: 'Settings', section: 'System' },
 };
 
 const notifTone = {
@@ -66,7 +69,7 @@ export default function Topbar({ onMenu, collapsed }) {
     : null;
   const meta = isProjectDetails
     ? { title: project?.name || 'Project Details', section: 'Main' }
-    : pageMeta[location.pathname] || { title: 'BuildCycle AI', section: 'Workspace' };
+    : pageMeta[location.pathname] || { title: 'Nexus Cycle AI', section: 'Workspace' };
 
   useClickOutside(searchRef, () => setSearchOpen(false), searchOpen);
   useClickOutside(notifRef, () => setNotifOpen(false), notifOpen);
@@ -189,7 +192,7 @@ export default function Topbar({ onMenu, collapsed }) {
               <div className="absolute right-0 top-[calc(100%+8px)] w-[380px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lift fade-up">
                 <div className="border-b border-slate-100 bg-slate-50/70 px-3 py-2 flex items-center justify-between">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    {query ? 'Search results' : 'Search BuildCycle AI'}
+                    {query ? 'Search results' : 'Search Nexus Cycle AI'}
                   </p>
                   {query && <span className="text-[10px] text-slate-400">{searchResults.length} found</span>}
                 </div>

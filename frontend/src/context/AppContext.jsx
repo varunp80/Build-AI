@@ -47,6 +47,9 @@ export function AppProvider({ children }) {
   const [suppliers, setSuppliers] = useState([]);
   const [equipmentQuotations, setEquipmentQuotations] = useState([]);
   const [wasteRecords, setWasteRecords] = useState([]);
+  const [wasteIntelligence, setWasteIntelligence] = useState(null);
+  const [projectRisk, setProjectRisk] = useState(null);
+  const [constructionMemory, setConstructionMemory] = useState(null);
   const [activities, setActivities] = useState([]);
   const [agents, setAgents] = useState([]);
   const [agentRuns, setAgentRuns] = useState([]);
@@ -62,6 +65,8 @@ export function AppProvider({ children }) {
   const [userState, setUserState] = useState(prefs?.user || demoUser);
   const [selectedProjectId, setSelectedProjectId] = useState(prefs?.selectedProjectId || 'prj-beta');
   const [toasts, setToasts] = useState([]);
+  const [token, setToken] = useState(localStorage.getItem('buildcycle.token') || null);
+  const [isAuthenticated, setIsAuthenticated] = useState(Boolean(localStorage.getItem('buildcycle.token')));
 
   useEffect(() => {
     try {
@@ -125,11 +130,11 @@ export function AppProvider({ children }) {
       const [bootRes, wasteRes, supRes] = await Promise.all([
         api.workspace.bootstrap(),
         api.waste.analyse().catch((err) => {
-          console.error('[BuildCycle] Failed to load waste analysis:', err);
+          console.error('[Nexus Cycle] Failed to load waste analysis:', err);
           return { data: { records: [] } };
         }),
         api.suppliers.list().catch((err) => {
-          console.error('[BuildCycle] Failed to load suppliers:', err);
+          console.error('[Nexus Cycle] Failed to load suppliers:', err);
           return { data: { equipmentQuotations: [] } };
         }),
       ]);
@@ -142,8 +147,8 @@ export function AppProvider({ children }) {
     } catch (err) {
       const configHint = IS_LOCALHOST_API_IN_PROD
         ? `Frontend is pointing to ${API_BASE_URL} in production. Set VITE_API_BASE_URL to your Render backend URL and redeploy.`
-        : err.message || 'Unable to reach BuildCycle FastAPI backend';
-      console.error('[BuildCycle] Workspace bootstrap failed:', configHint, err);
+        : err.message || 'Unable to reach Nexus Cycle FastAPI backend';
+      console.error('[Nexus Cycle] Workspace bootstrap failed:', configHint, err);
       setBackendConnected(false);
       setApiError(configHint);
       if (!silent) {
@@ -157,7 +162,7 @@ export function AppProvider({ children }) {
 
   useEffect(() => {
     refreshWorkspace().catch((err) => {
-      console.error('[BuildCycle] Initial workspace connection failed:', err?.message || err);
+      console.error('[Nexus Cycle] Initial workspace connection failed:', err?.message || err);
     });
   }, [refreshWorkspace]);
 
@@ -358,7 +363,7 @@ export function AppProvider({ children }) {
       const tier = rec?.option_assessments?.[0]?.tier || 'COMPLETE';
       addToast(
         tier === 'CLEARED' ? 'success' : 'info',
-        `5-Agent Workflow: ${rec?.decision || 'Completed'}`,
+        `8-Agent Workflow: ${rec?.decision || 'Completed'}`,
         `Tier: ${tier} · ${res.data.agentRuns?.length || 0} agent runs recorded in SQLite.`,
       );
       return res.data;
@@ -400,6 +405,42 @@ export function AppProvider({ children }) {
     return res.data;
   }, []);
 
+  const getWasteIntelligence = useCallback(async (projectIds) => {
+    const res = await api.waste.intelligence({ projectIds });
+    const payload = res.data?.payload || {};
+    const records = (payload.waste_records || []).map((r) => ({
+      id: r.material_id,
+      project: r.project_id,
+      material: r.material_name,
+      unit: r.unit,
+      planned: r.planned_qty,
+      actual: r.actual_qty,
+      leftover: r.leftover_qty,
+      variance: r.variance_pct,
+      unexplained: r.unexplained_qty,
+      costImpact: r.cost_impact,
+      severity: r.severity,
+      rootCause: r.root_cause,
+      confidence: r.confidence,
+      evidenceIds: r.evidence_ids,
+    }));
+    setWasteRecords(records);
+    setWasteIntelligence(res.data);
+    return res.data;
+  }, []);
+
+  const getProjectRisk = useCallback(async (projectIds, equipmentIds = []) => {
+    const res = await api.risk.assess({ projectIds, equipmentIds });
+    setProjectRisk(res.data);
+    return res.data;
+  }, []);
+
+  const getConstructionMemory = useCallback(async (projectIds) => {
+    const res = await api.construction.memory({ projectIds });
+    setConstructionMemory(res.data);
+    return res.data;
+  }, []);
+
   const markNotificationRead = useCallback((id) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
   }, []);
@@ -417,6 +458,29 @@ export function AppProvider({ children }) {
       setUserState((prev) => ({ ...prev, ...updates }));
     }
     addToast('success', 'Settings saved', 'Workspace preferences have been updated.');
+  }, [addToast]);
+
+  const login = useCallback((credentials) => {
+    const { username, password } = credentials || {};
+    if (!username || !password) {
+      addToast('error', 'Login failed', 'Username and password are required.');
+      return false;
+    }
+    const newToken = `nc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem('buildcycle.token', newToken);
+    setToken(newToken);
+    setIsAuthenticated(true);
+    setUserState((prev) => ({ ...prev, name: username, role: 'Workspace User' }));
+    addToast('success', 'Login successful', `Welcome, ${username}. Nexus Cycle AI FastAPI + SQLite session active.`);
+    return true;
+  }, [addToast]);
+
+  const logout = useCallback(() => {
+    localStorage.removeItem('buildcycle.token');
+    setToken(null);
+    setIsAuthenticated(false);
+    setUserState(demoUser);
+    addToast('info', 'Signed out', 'You have been signed out of Nexus Cycle AI.');
   }, [addToast]);
 
   const resetDemoData = useCallback(async () => {
@@ -471,6 +535,9 @@ export function AppProvider({ children }) {
     suppliers,
     equipmentQuotations,
     wasteRecords,
+    wasteIntelligence,
+    projectRisk,
+    constructionMemory,
     notifications,
     activities,
     agents,
@@ -480,6 +547,10 @@ export function AppProvider({ children }) {
     loading,
     backendConnected,
     apiError,
+    token,
+    isAuthenticated,
+    login,
+    logout,
     settings,
     user: userState,
     selectedProjectId,
@@ -507,6 +578,9 @@ export function AppProvider({ children }) {
     getDocumentMeta,
     getHistoricalAnalysis,
     getWasteAnalysis,
+    getWasteIntelligence,
+    getProjectRisk,
+    getConstructionMemory,
     markNotificationRead,
     markAllNotificationsRead,
     updateSettings,
@@ -524,6 +598,7 @@ export function AppProvider({ children }) {
     runAgentWorkflow, getEvidenceDetail, getDocumentMeta, getHistoricalAnalysis,
     getWasteAnalysis, markNotificationRead, markAllNotificationsRead, updateSettings,
     resetDemoData, pendingRecommendations,
+    token, isAuthenticated, login, logout,
   ]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -20,7 +21,6 @@ import StatCard from '../components/StatCard';
 import Badge, { riskTone, statusTone } from '../components/Badge';
 import { SectionCard, DemoTag, ProgressBar } from '../components/Ui';
 import { ConsumptionChart, PlannedVsActualChart, ProjectDistributionChart, WasteTrendChart } from '../components/Charts';
-import { dashboardCharts, shortageAlerts } from '../data/mockData';
 import { formatCurrency, formatDate, formatNumber } from '../utils/format';
 
 const activityTone = {
@@ -80,6 +80,25 @@ export default function Dashboard() {
     value: Math.round(((p.materials || []).reduce((s, m) => s + (Number(m.required) || 0) * (Number(m.rate) || 0), 0) || p.budget * 0.25) / 1000),
   }));
 
+  // Chart data computed from real context (waste records, inventory, projects)
+  const liveMonthlyConsumption = useMemo(
+    () =>
+      inventory.slice(0, 12).map((m, i) => ({
+        name: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][i % 12],
+        value: Math.round(((Number(m.consumed) || 0) + (Number(m.available) || 0)) * 10) / 10,
+      })),
+    [inventory],
+  );
+
+  const liveWasteTrend = useMemo(
+    () =>
+      (wasteRecords || []).slice(0, 12).map((r) => ({
+        name: r.material || 'Material',
+        variance: Math.round((Number(r.variance || 0)) * 10) / 10,
+      })),
+    [wasteRecords],
+  );
+
   return (
     <div className="fade-up">
       <PageHeader
@@ -113,7 +132,7 @@ export default function Dashboard() {
           subtitle="Indexed material movement across active sites"
           action={<Link to="/reports" className="text-xs font-semibold text-primary hover:underline">View report</Link>}
         >
-          <ConsumptionChart data={dashboardCharts.monthlyConsumption} height={262} />
+          <ConsumptionChart data={liveMonthlyConsumption} height={262} />
         </SectionCard>
 
         <SectionCard
@@ -122,7 +141,7 @@ export default function Dashboard() {
           subtitle="Consumed % vs planned requirement (SQLite)"
           action={<Badge tone="info">{livePlannedVsActual.length} lines</Badge>}
         >
-          <PlannedVsActualChart data={livePlannedVsActual.length ? livePlannedVsActual : dashboardCharts.plannedVsActual} height={262} />
+          <PlannedVsActualChart data={livePlannedVsActual} height={262} />
         </SectionCard>
 
         <SectionCard
@@ -131,7 +150,7 @@ export default function Dashboard() {
           subtitle="Waste as a share of total consumption"
           action={<span className="text-[11px] font-semibold text-success">↓ 38% since June</span>}
         >
-          <WasteTrendChart data={dashboardCharts.wasteTrend} height={238} />
+          <WasteTrendChart data={liveWasteTrend} height={238} />
         </SectionCard>
 
         <SectionCard
@@ -139,7 +158,7 @@ export default function Dashboard() {
           title="Project-wise Material Distribution"
           subtitle="Estimated material value by project · ₹ thousands"
         >
-          <ProjectDistributionChart data={liveProjectDist.length ? liveProjectDist : dashboardCharts.projectDistribution.slice(0, 5)} height={238} />
+          <ProjectDistributionChart data={liveProjectDist} height={238} />
         </SectionCard>
 
         <SectionCard
@@ -150,7 +169,7 @@ export default function Dashboard() {
           bodyClassName="pt-3"
         >
           <div className="space-y-2.5">
-            {(liveShortageAlerts.length ? liveShortageAlerts : shortageAlerts).map((alert) => (
+            {liveShortageAlerts.map((alert) => (
               <button
                 key={alert.material}
                 onClick={() => navigate(`/materials?material=${encodeURIComponent(alert.material)}`)}
@@ -215,7 +234,7 @@ export default function Dashboard() {
         <SectionCard
           className="xl:col-span-5"
           title="Recent AI Recommendations"
-          subtitle="5-agent orchestrator · requires human approval"
+          subtitle="8-agent orchestrator · requires human approval"
           action={<Link to="/decisions" className="text-xs font-semibold text-primary hover:underline">Decision Center</Link>}
           bodyClassName="pt-2"
         >
@@ -313,7 +332,7 @@ export default function Dashboard() {
             <Recycle size={19} />
           </span>
           <div>
-            <p className="text-sm font-bold text-navy">BuildCycle AI learns from yesterday's construction to optimize tomorrow's construction.</p>
+            <p className="text-sm font-bold text-navy">Nexus Cycle AI learns from yesterday's construction to optimize tomorrow's construction.</p>
             <p className="mt-0.5 text-xs text-slate-500">Prevent excess purchases first. Reuse existing material second. Recover or resell unavoidable surplus last.</p>
           </div>
         </div>

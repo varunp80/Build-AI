@@ -31,6 +31,9 @@ _AGENT_DEFAULT_KEYS = {
     "assess_interoperability": [],
     "assess_transfer_authorization": [],
     "analyse_procurement": [],
+    "waste_intelligence": [],
+    "project_risk": [],
+    "construction_memory": [],
 }
 
 
@@ -119,10 +122,34 @@ def prevalidate_analyse_procurement(req: AgentRequest) -> list[dict[str, str]]:
     return errs
 
 
+def prevalidate_waste_intelligence(req: AgentRequest) -> list[dict[str, str]]:
+    errs = []
+    if not req.project_ids:
+        errs.append(_err("project_ids", "at least one project_id required", req.project_ids))
+    return errs
+
+
+def prevalidate_project_risk(req: AgentRequest) -> list[dict[str, str]]:
+    errs = []
+    if not req.project_ids and not req.equipment_ids:
+        errs.append(_err("project_ids|equipment_ids", "at least one project_id or equipment_id required", None))
+    return errs
+
+
+def prevalidate_construction_memory(req: AgentRequest) -> list[dict[str, str]]:
+    errs = []
+    if not req.project_ids:
+        errs.append(_err("project_ids", "at least one project_id required", req.project_ids))
+    return errs
+
+
 PREVALIDATORS = {
     "discover_assets": prevalidate_discover_assets,
     "assess_interoperability": prevalidate_assess_interoperability,
     "assess_condition": prevalidate_assess_condition,
     "assess_transfer_authorization": prevalidate_assess_transfer_authorization,
     "analyse_procurement": prevalidate_analyse_procurement,
+    "waste_intelligence": prevalidate_waste_intelligence,
+    "project_risk": prevalidate_project_risk,
+    "construction_memory": prevalidate_construction_memory,
 }

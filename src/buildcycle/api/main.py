@@ -22,6 +22,7 @@ logger = logging.getLogger("buildcycle.api")
 from buildcycle.models import (
     FinalRecommendation,
 )
+from buildcycle.api.jira_integration import create_jira_router
 from buildcycle.api.workspace_service import (
     _row_to_project,
     create_workspace_router,
@@ -144,6 +145,7 @@ app.add_middleware(
 )
 
 app.include_router(create_workspace_router(_require_orchestrator))
+app.include_router(create_jira_router(_require_orchestrator))
 
 
 @app.post("/api/v1/equipment/decide", response_model=OrchestrateResponse)

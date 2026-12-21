@@ -20,8 +20,7 @@ import Badge, { riskTone, statusTone } from '../components/Badge';
 import DataTable from '../components/DataTable';
 import Modal from '../components/Modal';
 import { SectionCard, DemoTag, InfoBanner, ProgressBar, LoadingState } from '../components/Ui';
-import { VarianceChart, WasteTrendChart } from '../components/Charts';
-import { dashboardCharts } from '../data/mockData';
+import { VarianceChart } from '../components/Charts';
 import { formatCurrency, formatNumber } from '../utils/format';
 
 const explanationCatalog = ['Estimation error', 'Storage damage', 'Excess usage', 'Incorrect inventory records'];
@@ -31,8 +30,9 @@ export default function WasteIntelligence() {
     inventory,
     projects: portfolioProjects,
     wasteRecords,
+    wasteIntelligence,
     recommendations,
-    getWasteAnalysis,
+    getWasteIntelligence,
     addRecommendation,
     backendConnected,
     addToast,
@@ -85,13 +85,16 @@ export default function WasteIntelligence() {
   const variancePct = record.planned ? Math.round((variance / record.planned) * 1000) / 10 : 0;
 
   const runAnalysis = async () => {
+    const projectIds = projectFilter === 'All projects'
+      ? portfolioProjects.map((p) => p.id)
+      : [portfolioProjects.find((p) => p.name === projectFilter)?.id].filter(Boolean);
     setAnalysing(true);
     try {
-      await getWasteAnalysis();
+      await getWasteIntelligence(projectIds);
       setLastRun(new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
-      addToast('success', 'Waste analysis refreshed', 'Variance computed from live SQLite consumption records.');
+      addToast('success', 'Waste intelligence analysis complete', 'Variance and root causes computed from live SQLite data via Waste Intelligence Agent.');
     } catch (err) {
-      addToast('error', 'Waste analysis failed', err.message);
+      addToast('error', 'Waste intelligence failed', err.message);
     } finally {
       setAnalysing(false);
     }
@@ -99,7 +102,7 @@ export default function WasteIntelligence() {
 
   const exportReport = () => {
     const rows = [
-      ['BuildCycle AI — Waste Intelligence Report'],
+      ['Nexus Cycle AI — Waste Intelligence Report'],
       ['Project filter', projectFilter],
       ['Generated', new Date().toLocaleString('en-IN')],
       [],
@@ -357,11 +360,21 @@ export default function WasteIntelligence() {
         </SectionCard>
 
         <SectionCard title="Waste Trend" subtitle="Waste as a share of monthly material consumption">
-          <WasteTrendChart data={dashboardCharts.wasteTrend} height={250} />
+          {wasteIntelligence?.payload?.waste_records && wasteIntelligence.payload.waste_records.length > 0 ? (
+            <VarianceChart data={wasteIntelligence.payload.waste_records.map((r) => ({
+              name: r.material_name,
+              variance: r.variance_pct,
+            }))} height={250} />
+          ) : (
+            <div className="h-[250px] flex items-center justify-center text-xs text-slate-400">
+              No waste trend data available. Run waste analysis to see material variance trends.
+            </div>
+          )}
           <div className="mt-2 flex flex-wrap gap-2">
-            <Badge tone="success">Latest waste 4.6%</Badge>
-            <Badge tone="info">Improving trend</Badge>
-            <Badge tone="neutral">Monthly baseline</Badge>
+            <Badge tone={analysis.totalCost > 0 ? 'warning' : 'success'}>
+              Total cost exposure {formatCurrency(analysis.totalCost)}
+            </Badge>
+            <Badge tone="info">From SQLite waste records</Badge>
           </div>
         </SectionCard>
 
@@ -372,24 +385,24 @@ export default function WasteIntelligence() {
 
         <SectionCard
           title="Waste Reduction Recommendations"
-          subtitle="Suggested next steps for human review"
-          action={<Badge tone="violet">Simulated</Badge>}
+          subtitle="Root-cause recommendations derived from classified waste records"
+          action={<Badge tone={wasteIntelligence?.payload?.recommendations && wasteIntelligence.payload.recommendations.length > 0 ? 'violet' : 'neutral'}>{wasteIntelligence?.payload?.recommendations && wasteIntelligence.payload.recommendations.length > 0 ? 'Backend' : 'None'}</Badge>}
         >
           <div className="space-y-2.5">
-            {[
-              { title: 'Investigate cement variance at Project Beta', detail: `${record.planned} planned vs ${record.actual} actual. Verify issue slips and plaster thickness before concluding a cause.`, tone: 'danger' },
-              { title: 'Tighten store issue measurement', detail: 'Introduce digital issue slips for every cement bag to reduce unexplained differences.', tone: 'warning' },
-              { title: 'Reconcile damage register', detail: 'Cross-check moisture-damaged bags with physical stock before the next purchase.', tone: 'info' },
-              { title: 'Refresh rate assumptions after every completed project', detail: 'Update historical consumption rates to improve future estimation accuracy.', tone: 'success' },
-            ].map((item) => (
-              <div key={item.title} className="flex gap-2.5 rounded-xl border border-slate-100 p-3">
-                <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${item.tone === 'danger' ? 'bg-danger' : item.tone === 'warning' ? 'bg-warning' : item.tone === 'success' ? 'bg-success' : 'bg-primary'}`} />
+            {(wasteIntelligence?.payload?.recommendations || []).map((rec) => (
+              <div key={`${rec.root_cause}-${rec.affected_records}`} className="flex gap-2.5 rounded-xl border border-slate-100 p-3">
+                <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${rec.root_cause === 'OVER_ORDERING' ? 'bg-danger' : rec.root_cause === 'DAMAGE' ? 'bg-warning' : rec.root_cause === 'DELIVERY_ERROR' ? 'bg-info' : rec.root_cause === 'THEFT' ? 'bg-danger' : rec.root_cause === 'MEASUREMENT_ERROR' ? 'bg-amber-500' : 'bg-primary'}`} />
                 <div>
-                  <p className="text-[11px] font-bold text-navy">{item.title}</p>
-                  <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">{item.detail}</p>
+                  <p className="text-[11px] font-bold text-navy">{rec.recommendation}</p>
+                  <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">
+                    Root cause: {rec.root_cause} · Affected records: {rec.affected_records} · Potential savings: {formatCurrency(rec.potential_savings)}
+                  </p>
                 </div>
               </div>
             ))}
+            {(wasteIntelligence?.payload?.recommendations || []).length === 0 && (
+              <p className="text-xs text-slate-400 text-center py-4">No waste reduction recommendations available. Run waste analysis to generate recommendations from classified root causes.</p>
+            )}
           </div>
           <button onClick={() => navigate('/decisions')} className="btn-secondary mt-3 w-full py-2 text-xs">
             Open Decision Center <ArrowRight size={13} />

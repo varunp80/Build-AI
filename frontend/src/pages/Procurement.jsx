@@ -187,7 +187,7 @@ export default function Procurement() {
   const downloadPO = () => {
     if (!po) return;
     const lines = [
-      'BuildCycle AI — Purchase Order Draft (Human Sign-off Required)',
+      'Nexus Cycle AI — Purchase Order Draft (Human Sign-off Required)',
       `PO Number: ${po.poNumber}`,
       `Date: ${new Date(po.date).toLocaleDateString('en-IN')}`,
       '',
@@ -577,7 +577,7 @@ export default function Procurement() {
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
-                <p className="text-sm font-bold text-navy">BuildCycle AI</p>
+                <p className="text-sm font-bold text-navy">Nexus Cycle AI</p>
                 <p className="text-[11px] text-slate-400">Draft purchase order · Pending Approval</p>
               </div>
               <div className="text-right">

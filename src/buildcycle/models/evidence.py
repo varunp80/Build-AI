@@ -236,5 +236,15 @@ class FinalRecommendation(BaseModel):
     synthetic_data_notice: str | None = None
     run_log_id: str
     no_action_authorised: bool = True
-
+    # ---- Unified Construction Intelligence Engine fields (Stage 4) ----
+    # Structured contributions from agents 6-8, translated into decision inputs.
+    waste_intelligence_summary: dict | None = None
+    construction_memory_summary: dict | None = None
+    project_risk_summary: dict | None = None
+    # Combined financial intelligence (procurement + reuse + waste, no double-counting).
+    financial_intelligence: dict | None = None
+    # Per-agent contribution summaries with evidence traceability.
+    agent_contributions: list[dict] | None = None
+    # Technical validation summary across G1-G4 gates.
+    technical_validation_summary: dict | None = None
     model_config = {"extra": "forbid"}

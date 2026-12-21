@@ -183,6 +183,9 @@ AgentId = Literal[
     "assess_condition",
     "assess_transfer_authorization",
     "analyse_procurement",
+    "waste_intelligence",
+    "project_risk",
+    "construction_memory",
 ]
 
 AGENT_IDS: tuple[str, ...] = (
@@ -191,6 +194,9 @@ AGENT_IDS: tuple[str, ...] = (
     "assess_condition",
     "assess_transfer_authorization",
     "analyse_procurement",
+    "waste_intelligence",
+    "project_risk",
+    "construction_memory",
 )
 
 HandoffReason = Literal[
@@ -718,12 +724,96 @@ class Agent5Payload(BaseModel):
     missing_quotation_details: list[str]
 
 
+class WasteRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    material_id: str
+    project_id: str
+    material_name: str
+    unit: str
+    planned_qty: float
+    actual_qty: float
+    leftover_qty: float
+    variance_pct: float
+    unexplained_qty: float
+    cost_impact: float
+    root_cause: Literal["OVER_ORDERING", "DAMAGE", "DELIVERY_ERROR", "THEFT", "MEASUREMENT_ERROR", "UNKNOWN"]
+    severity: Literal["LOW", "MEDIUM", "HIGH"]
+    evidence_ids: list[str] = Field(default_factory=list)
+    confidence: float = Field(default=0.0, ge=0, le=1)
+
+
+class WasteIntelligencePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    waste_records: list[WasteRecord] = Field(default_factory=list)
+    root_cause_summary: dict[str, int] = Field(default_factory=dict)
+    total_cost_impact: float = Field(default=0.0)
+    recommendations: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RiskEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    risk_id: str
+    project_id: str
+    category: Literal["SCHEDULE", "COST", "SAFETY", "COMPLIANCE", "TECHNICAL"]
+    gate_id: GateId | None = None
+    probability: Literal["LOW", "MEDIUM", "HIGH"]
+    impact: Literal["LOW", "MEDIUM", "HIGH"]
+    score: float = Field(default=0.0, ge=0, le=1)
+    description: str
+    mitigation: str = ""
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class ProjectRiskPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    risk_register: list[RiskEntry] = Field(default_factory=list)
+    overall_risk_score: float = Field(default=0.0, ge=0, le=1)
+    risk_by_category: dict[str, float] = Field(default_factory=dict)
+    top_risks: list[str] = Field(default_factory=list)
+
+
+class ReuseOpportunity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_project_id: str
+    dest_project_id: str
+    source_project_name: str = ""
+    dest_project_name: str = ""
+    material_name: str
+    unit: str
+    available_qty: float
+    needed_qty: float
+    match_qty: float
+    estimated_savings: float
+    confidence: float = Field(default=0.0, ge=0, le=1)
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class ConsumptionFeedback(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: str
+    material_name: str
+    estimated_rate: float
+    actual_rate: float
+    variance_pct: float
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class ConstructionMemoryPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reuse_opportunities: list[ReuseOpportunity] = Field(default_factory=list)
+    learning_feedback: list[ConsumptionFeedback] = Field(default_factory=list)
+    total_estimated_savings: float = Field(default=0.0)
+
+
 AGENT_PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "discover_assets": Agent1Payload,
     "assess_interoperability": Agent2Payload,
     "assess_condition": Agent3Payload,
     "assess_transfer_authorization": Agent4Payload,
     "analyse_procurement": Agent5Payload,
+    "waste_intelligence": WasteIntelligencePayload,
+    "project_risk": ProjectRiskPayload,
+    "construction_memory": ConstructionMemoryPayload,
 }
 
 

@@ -13,16 +13,22 @@ same post-validation and evidence checks.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import os
 from typing import Any, Awaitable, Callable
+from uuid import uuid4
 
 from buildcycle.agents.authorization import run_assess_transfer_authorization
 from buildcycle.agents.condition import run_assess_condition
+from buildcycle.agents.construction_memory import run_construction_memory
 from buildcycle.agents.discover import run_discover_assets
 from buildcycle.agents.interop import run_assess_interoperability
 from buildcycle.agents.prevalidate import PREVALIDATORS, apply_policy_defaults
 from buildcycle.agents.procurement import run_analyse_procurement
+from buildcycle.agents.project_risk import run_project_risk
+from buildcycle.agents.waste_intelligence import run_waste_intelligence
 from buildcycle.agents.wrapper import AgentSpec, SpecialistAgentWrapper
 from buildcycle.contracts.models import AgentRequest, AgentResult, ErrorObject
 
@@ -42,6 +48,9 @@ AGENT_RUNNERS: dict[str, Callable[[dict[str, Any], Any], Awaitable[dict[str, Any
     "assess_condition": run_assess_condition,
     "assess_transfer_authorization": run_assess_transfer_authorization,
     "analyse_procurement": run_analyse_procurement,
+    "waste_intelligence": run_waste_intelligence,
+    "project_risk": run_project_risk,
+    "construction_memory": run_construction_memory,
 }
 
 AGENT_DESCRIPTIONS = {
@@ -65,6 +74,21 @@ AGENT_DESCRIPTIONS = {
         "Extracts, normalises and levels supplier quotations and reports commercial risks and gaps. "
         "Analyses procurement only; never compares with reuse, recommends a decision or fabricates prices/lead times."
     ),
+    "waste_intelligence": (
+        "Analyses planned vs consumed material quantities from workspace records, classifies waste root causes "
+        "(over-ordering, damage, delivery error, theft, measurement error), quantifies cost impact and emits "
+        "waste reduction recommendations. Never fabricates quantities or cost figures."
+    ),
+    "project_risk": (
+        "Assesses project-level risk across schedule, cost, safety, compliance and technical categories from "
+        "gate statuses, recovery items and recommendation records. Produces a risk register with probability x impact "
+        "scoring and mitigation suggestions. Never assigns blame or predicts outcomes beyond stored evidence."
+    ),
+    "construction_memory": (
+        "Matches surplus materials from completed projects to active project needs, enabling cross-project reuse. "
+        "Records consumption feedback (estimated vs actual rates) to refine historical planning rates. Never assumes "
+        "reuse is possible without verified, authorized surplus stock."
+    ),
 }
 
 AGENT_TIMEOUTS = {
@@ -73,6 +97,9 @@ AGENT_TIMEOUTS = {
     "assess_condition": 90000,
     "assess_transfer_authorization": 90000,
     "analyse_procurement": 90000,
+    "waste_intelligence": 90000,
+    "project_risk": 90000,
+    "construction_memory": 90000,
 }
 
 _DETERMINISTIC_TOOLS: dict[str, Callable[[InMemoryStore, dict[str, Any]], dict[str, Any]]] = {
@@ -195,13 +222,14 @@ def register_dev2_tools(
     dispatcher.register(
         ToolDef(
             name="orchestrate_equipment_decision",
-            handler=_orchestrator_placeholder,
+            handler=_orchestrator_handler,
             allowed_callers=DEFAULT_ALLOWED_CALLERS["orchestrate_equipment_decision"],
             timeout_ms=300000,
             writes_state=True,
             description=(
                 "Investigates whether to reuse, transfer, refurbish or procure new equipment for a receiving project. "
-                "Never executes or approves anything. Owned by Dev 3; this build ships an integration placeholder."
+                "Executes the real buildcycle.orchestrator.Orchestrator through a DispatcherToolInvoker. "
+                "Never executes or approves anything; returns a FinalRecommendation only."
             ),
             retries=0,
         )
@@ -326,19 +354,68 @@ def _validation_failure(
     ).model_dump(mode="json")
 
 
-async def _orchestrator_placeholder(args: dict[str, Any], ctx: InvocationContext) -> dict[str, Any]:
-    return {
-        "isError": True,
-        "error": ErrorObject(
-            error_code="AGENT_UNAVAILABLE",
-            message=(
-                "orchestrate_equipment_decision is owned by Developer 3. Bind buildcycle.orchestrator.run "
-                "to this registry entry; Dev 2 does not duplicate orchestration/decision logic."
-            ),
-            retryable=False,
-            tool="orchestrate_equipment_decision",
-        ).model_dump(mode="json"),
+async def _orchestrator_handler(args: dict[str, Any], ctx: InvocationContext) -> dict[str, Any]:
+    """Execute the real orchestrator via the MCP orchestrate_equipment_decision tool.
+
+    Reuses buildcycle.orchestrator.Orchestrator with a DispatcherToolInvoker rather
+    than duplicating orchestration logic.  Runs the synchronous orchestrator in an
+    executor so the async MCP event loop is not blocked.
+    """
+    # --- Input validation -------------------------------------------------------
+    request_text = args.get("request_text")
+    receiving_project_id = args.get("receiving_project_id")
+    if not request_text or not receiving_project_id:
+        return {
+            "isError": True,
+            "error": ErrorObject(
+                error_code="VALIDATION_ERROR",
+                message="request_text and receiving_project_id are required",
+                retryable=False,
+                tool="orchestrate_equipment_decision",
+            ).model_dump(mode="json"),
+        }
+
+    # --- Build orchestrator input ----------------------------------------------
+    input_data = {
+        "request_text": request_text,
+        "receiving_project_id": receiving_project_id,
+        "requirement_id": args.get("requirement_id"),
+        "equipment_class": args.get("equipment_class"),
+        "evidence_scope": args.get("evidence_scope", []),
+        "policy_overrides": args.get("policy_overrides", {}),
+        "idempotency_key": args.get("idempotency_key") or f"mcp-{uuid4().hex[:8]}",
+        "required_on_site_date": args.get("required_on_site_date"),
+        "decision_by_date": args.get("decision_by_date"),
+        "as_of_date": args.get("as_of_date"),
+        "priority": args.get("priority"),
     }
+
+    # --- Lazy import to avoid circular imports ----------------------------------
+    # dispatcher_invoker imports register_dev2_tools from this module, so the
+    # orchestrator classes are imported inside the handler (after module load).
+    from buildcycle.orchestrator.dispatcher_invoker import DispatcherToolInvoker
+    from buildcycle.orchestrator.orchestrator import Orchestrator
+
+    db_path = os.getenv("BUILDCYCLE_DB_PATH", ":memory:")
+    invoker = DispatcherToolInvoker(db_path=db_path)
+    try:
+        orch = Orchestrator(invoker)
+        loop = asyncio.get_event_loop()
+        recommendation = await loop.run_in_executor(None, orch.run, input_data)
+    except Exception as exc:  # noqa: BLE001 - surface orchestration errors as tool errors
+        return {
+            "isError": True,
+            "error": ErrorObject(
+                error_code="INTERNAL",
+                message=f"Orchestrator execution failed: {exc}",
+                retryable=False,
+                tool="orchestrate_equipment_decision",
+            ).model_dump(mode="json"),
+        }
+    finally:
+        invoker.close()
+
+    return recommendation.model_dump(mode="json")
 
 
 async def _unconfigured_model(system_prompt: str, user_message: str, request: dict[str, Any]) -> dict[str, Any]:
@@ -381,6 +458,9 @@ def _prompt_path(agent_id: str) -> str:
         "assess_condition": "prompts/agent3_condition.md",
         "assess_transfer_authorization": "prompts/agent4_authorization.md",
         "analyse_procurement": "prompts/agent5_procurement.md",
+        "waste_intelligence": "prompts/agent6_waste_intelligence.md",
+        "project_risk": "prompts/agent7_project_risk.md",
+        "construction_memory": "prompts/agent8_construction_memory.md",
     }[agent_id]
 
 

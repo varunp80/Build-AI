@@ -379,7 +379,7 @@ export default function HistoricalIntelligence() {
                 <span className="grid h-11 w-11 place-items-center rounded-full bg-white text-primary ring-1 ring-slate-200"><Sparkles size={20} /></span>
                 <p className="mt-3 text-sm font-bold text-navy">No analysis generated yet</p>
                 <p className="mt-1 max-w-md text-xs text-slate-500">
-                  Choose a target area and run the analysis. BuildCycle AI will compare completed projects and show consumption rates, assumptions and confidence.
+                  Choose a target area and run the analysis. Nexus Cycle AI will compare completed projects and show consumption rates, assumptions and confidence.
                 </p>
                 <button onClick={runAnalysis} className="btn-secondary mt-4 py-2 text-xs">Generate preliminary baseline <ArrowRight size={13} /></button>
               </div>
@@ -499,7 +499,7 @@ export default function HistoricalIntelligence() {
                 </div>
 
                 <InfoBanner tone="warning" title="Preliminary estimate — validate before purchase">
-                  Area-based calculations are preliminary estimates only and must be checked against construction specifications, structural drawings and the approved BOQ. BuildCycle AI does not guarantee material quantities.
+                  Area-based calculations are preliminary estimates only and must be checked against construction specifications, structural drawings and the approved BOQ. Nexus Cycle AI does not guarantee material quantities.
                 </InfoBanner>
               </div>
             )}

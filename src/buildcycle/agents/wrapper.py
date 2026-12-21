@@ -223,7 +223,10 @@ class SpecialistAgentWrapper:
             retry_payload = dict(user_payload)
             retry_payload["_validation_errors"] = errors
             retry_payload["_instruction"] = "Return corrected JSON only. Fix all validation/evidence errors."
-            raw_retry = await self._call_model(system_prompt, retry_payload, request.deadline_ms)
+            # Strip wrapper-internal retry fields before invoking the agent;
+            # AgentRequest forbids extra fields.
+            model_payload = {k: v for k, v in retry_payload.items() if not k.startswith("_")}
+            raw_retry = await self._call_model(system_prompt, model_payload, request.deadline_ms)
             retry_errors = await self._collect_output_errors(raw_retry, request, tool_ctx)
             if retry_errors:
                 raise AgentExecutionError(

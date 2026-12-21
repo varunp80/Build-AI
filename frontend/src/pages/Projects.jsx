@@ -310,7 +310,7 @@ export default function Projects() {
         open={showForm}
         onClose={() => { setShowForm(false); setEditing(null); }}
         title={editing ? `Edit ${editing.name}` : 'Create New Project'}
-        subtitle={editing ? 'Update project information. Changes are saved to SQLite.' : 'Add a project to the BuildCycle AI SQLite workspace.'}
+        subtitle={editing ? 'Update project information. Changes are saved to SQLite.' : 'Add a project to the Nexus Cycle AI SQLite workspace.'}
         size="lg"
       >
         <ProjectForm

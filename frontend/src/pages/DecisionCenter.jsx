@@ -111,7 +111,7 @@ export default function DecisionCenter() {
     <div className="fade-up">
       <PageHeader
         title="Decision Center"
-        subtitle="Review 5-agent recommendations, inspect EV-* SQLite evidence and enforce safety gates before human approval."
+        subtitle="Review 8-agent recommendations, inspect EV-* SQLite evidence and enforce safety gates before human approval."
         badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Gate-Enforced Approvals' : 'Offline'}</DemoTag>}
         actions={
           <>

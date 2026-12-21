@@ -60,7 +60,7 @@ export default function AppLayout() {
         </main>
         <footer className="px-4 pb-6 sm:px-6 lg:px-8 max-w-[1600px] mx-auto">
           <div className="flex flex-col gap-1.5 border-t border-slate-200 pt-4 text-[11px] text-slate-400 sm:flex-row sm:items-center sm:justify-between">
-            <p>BuildCycle AI · {new Date().getFullYear()} · Integrated 5-Agent & Evidence Decision Platform</p>
+            <p>Nexus Cycle AI · {new Date().getFullYear()} · Integrated Intelligence Platform</p>
             <p>
               {backendConnected
                 ? `Connected to FastAPI + SQLite${dbPath ? ` (${dbPath.split(/[/\\]/).pop()})` : ''}`

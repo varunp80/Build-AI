@@ -27,10 +27,10 @@ class AgentRequest(BaseModel):
     task_id: str
     correlation_id: str
     idempotency_key: str = Field(min_length=8)
-    agent_id: str = Field(pattern="^(discover_assets|assess_interoperability|assess_condition|assess_transfer_authorization|analyse_procurement)$")
+    agent_id: str = Field(pattern="^(discover_assets|assess_interoperability|assess_condition|assess_transfer_authorization|analyse_procurement|waste_intelligence|project_risk|construction_memory)$")
     option_type: OptionType | None = None
     equipment_ids: list[EquipmentId] = Field(default_factory=list)
-    project_ids: list[ProjectId] = Field(default_factory=list)
+    project_ids: list[str] = Field(default_factory=list)
     requirement_refs: list[dict] = Field(default_factory=list)
     supplier_ids: list[SupplierId] = Field(default_factory=list)
     quotation_ids: list[RecordId] = Field(default_factory=list)

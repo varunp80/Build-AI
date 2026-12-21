@@ -177,11 +177,26 @@ BuildCycle-Integration/
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `BUILDCYCLE_DB_PATH` | SQLite database path | `:memory:` |
-| `BUILDCYCLE_LLM_PROVIDER` | LLM provider (`openai`, `mock`, `replay`) | `mock` |
-| `BUILDCYCLE_LLM_MODEL` | Model name | - |
-| `BUILDCYCLE_LLM_API_KEY` | API key for live providers | - |
-| `BUILDCYCLE_LOG_LEVEL` | Logging level | `INFO` |
+| `BUILDCYCLE_DB_PATH` | SQLite database file path. On platforms with ephemeral disks, point this at a persistent volume. | `backend/data/buildcycle_app.db` |
+| `BUILDCYCLE_SEED_WORKSPACE` | Seed the canonical synthetic workspace (PRJ-TX-RECV / PRJ-TX-SRC) on startup. | `true` |
+| `PORT` | HTTP port for uvicorn. | `8000` |
+| `BUILDCYCLE_CORS_ORIGINS` | Comma-separated allowed browser origins (include your production frontend URL). | See `main.py` defaults |
+| `BUILDCYCLE_CORS_ORIGIN_REGEX` | Regex for dynamic preview domains. | `^https://.*\.vercel\.app$` |
+| `BUILDCYCLE_LLM_PROVIDER` | LLM provider (`openai`, `mock`, `replay`). | `mock` |
+| `BUILDCYCLE_LLM_MODEL` | Model name. | - |
+| `BUILDCYCLE_LLM_API_KEY` | API key for live providers. | - |
+| `BUILDCYCLE_LOG_LEVEL` | Logging level. | `INFO` |
+| `BACKEND_SHARED_SECRET` | **Required for the Jira integration.** Server-to-server shared secret the Forge resolver sends as `Authorization: Bearer <secret>`. Must match the Forge-side variable. Never commit a real value. | *(unset → Jira routes return 503)* |
+
+### Forge / Jira integration environment (set on Forge, not the backend)
+
+These are Atlassian Forge variables, configured with `forge variables set <name> <value>` and read only by the server-side Forge resolver — never by the browser/Custom UI:
+
+| Forge variable | Description |
+|----------------|-------------|
+| `BACKEND_EGRESS_URL` | Verified production/staging Nexus backend hostname, e.g. `https://<service>.onrender.com`. Added to `permissions.external.fetch.backend` in `manifest.yml`. |
+| `BACKEND_SHARED_SECRET` | Must equal the backend's `BACKEND_SHARED_SECRET`. |
+| `JIRA_SITE` | Jira Cloud site, e.g. `https://<org>.atlassian.net`. |
 
 ## Database Setup
 
@@ -289,11 +304,22 @@ python -m pytest backend/tests/ -q          # Database/store tests
 ### Render Backend
 - **Root directory:** `.`
 - **Build command:** `pip install -r requirements.txt`
-- **Start command:** `uvicorn src.buildcycle.api.main:app --host 0.0.0.0 --port $PORT`
+- **Start command:** `uvicorn src.buildcycle.api.main:app --host 0.0.0.0 --port $PORT` (equivalent to `Procfile`)
 - **Health check path:** `/api/v1/health`
+- **Required environment variables:**
+  - `BACKEND_SHARED_SECRET`: set to the same value as the Forge-side variable (required for Jira routes).
+  - `BUILDCYCLE_DB_PATH`: point at a persistent volume if using Render disk; otherwise data is lost on redeploy.
+  - `BUILDCYCLE_SEED_WORKSPACE`: `true` to seed the canonical workspace on startup.
 - **CORS environment variables:**
   - `BUILDCYCLE_CORS_ORIGINS`: Comma-separated list of allowed browser origins. Include your production Vercel URL (for example, `https://<your-vercel-app>.vercel.app`, with no trailing slash) alongside any local origins.
   - `BUILDCYCLE_CORS_ORIGIN_REGEX`: Regular expression for dynamic preview domains (defaults to `^https://.*\.vercel\.app$`).
+
+### Database persistence
+The backend uses SQLite with WAL mode. The schema (including `jira_project_mappings`) is auto-created on first connection via `backend/app/database/migrations.py`. SQLite is file-based, so on platforms with ephemeral filesystems you must either:
+- set `BUILDCYCLE_DB_PATH` to a persistent mounted volume, or
+- attach a persistent disk to the service.
+
+Without persistent storage, Jira-to-Nexus mappings and seeded workspace data will not survive redeploys.
 
 ### Vercel Frontend
 - **Root directory:** `frontend`
@@ -304,6 +330,15 @@ python -m pytest backend/tests/ -q          # Database/store tests
   - `VITE_USE_MOCK=false`
 - **Important:** Vite embeds `VITE_*` environment variables at build time, so you must trigger a new Vercel deployment after adding or changing them.
 - **SPA routing:** `frontend/vercel.json` configures rewrites to `/index.html` so direct client-side routes do not return 404.
+
+### Forge integration (no deploy performed here)
+The Forge app (`atlassian-forge`) is built and lint-clean but **not deployed or installed**. Before live Forge integration:
+1. Deploy the backend (Render/Docker/etc.) and record its public hostname.
+2. Add that hostname to `permissions.external.fetch.backend` in `atlassian-forge/manifest.yml`.
+3. Set Forge variables `BACKEND_EGRESS_URL`, `BACKEND_SHARED_SECRET`, and `JIRA_SITE` via `forge variables set`.
+4. Create an active `jira_project_mappings` row linking the Jira site+project to a Nexus project.
+5. Run `forge deploy` and `forge install` only with explicit approval.
+
 
 ---
 

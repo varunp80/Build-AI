@@ -1,22 +1,28 @@
 import { NavLink, useNavigate } from 'react-router-dom';
-import {
-  BarChart3,
-  Bot,
-  Boxes,
-  ChevronLeft,
-  ChevronRight,
-  ClipboardCheck,
-  FolderKanban,
-  History,
-  LayoutDashboard,
-  LogOut,
-  Recycle,
-  Settings,
-  ShieldCheck,
-  ShoppingCart,
-  Trash2,
-  X,
-} from 'lucide-react';
+  import {
+    Activity,
+    AlertTriangle,
+    BarChart3,
+    Bot,
+    Boxes,
+    ChevronLeft,
+    ChevronRight,
+    ClipboardCheck,
+    Cpu,
+    FolderKanban,
+    History,
+    LayoutDashboard,
+    LayoutGrid,
+    Link,
+    LogOut,
+    Recycle,
+    Settings,
+    ShieldCheck,
+    ShoppingCart,
+    Trash2,
+    TriangleAlert,
+    X,
+  } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { initials } from '../utils/format';
 
@@ -26,18 +32,19 @@ export const navSections = [
     items: [
       { label: 'Dashboard', to: '/', icon: LayoutDashboard },
       { label: 'Projects', to: '/projects', icon: FolderKanban },
-      { label: 'Historical Intelligence', to: '/historical', icon: History },
       { label: 'Material Intelligence', to: '/materials', icon: Boxes },
-      { label: 'AI Agent Center', to: '/agents', icon: Bot, accent: true },
+      { label: 'Waste Intelligence', to: '/waste', icon: Trash2 },
+      { label: 'Construction Memory', to: '/memory', icon: History, accent: true },
     ],
   },
   {
     label: 'Operations',
     items: [
-      { label: 'Smart Procurement', to: '/procurement', icon: ShoppingCart },
-      { label: 'Material Recovery', to: '/recovery', icon: Recycle },
-      { label: 'Waste Intelligence', to: '/waste', icon: Trash2 },
-      { label: 'Decision Center', to: '/decisions', icon: ShieldCheck, badgeKey: 'approvals' },
+      { label: 'Procurement', to: '/procurement', icon: ShoppingCart },
+      { label: 'Project Risk', to: '/risk', icon: TriangleAlert },
+      { label: 'AI Recommendations', to: '/recommendations', icon: AlertTriangle },
+      { label: 'Unified Recommendation', to: '/unified-recommendation', icon: Cpu },
+      { label: 'Atlassian Integration', to: '/atlassian', icon: Link },
     ],
   },
   {
@@ -58,9 +65,9 @@ function BrandMark({ compact }) {
       </span>
       {!compact && (
         <span className="min-w-0">
-          <span className="block text-[15px] font-extrabold leading-tight tracking-tight text-white">
-            BuildCycle <span className="text-blue-400">AI</span>
-          </span>
+            <span className="block text-[15px] font-extrabold leading-tight tracking-tight text-white">
+              Nexus Cycle <span className="text-blue-400">AI</span>
+            </span>
           <span className="block text-[10px] font-medium tracking-wide text-slate-400">
             CONSTRUCTION INTELLIGENCE
           </span>
@@ -71,12 +78,13 @@ function BrandMark({ compact }) {
 }
 
 export default function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }) {
-  const { user, stats, addToast } = useApp();
+  const { user, stats, addToast, logout } = useApp();
   const navigate = useNavigate();
   const { backendConnected, loading } = useApp();
 
   const signOut = () => {
-    addToast('info', 'Workspace session', 'Connected to BuildCycle FastAPI + SQLite.');
+    logout();
+    navigate('/login');
   };
 
   return (
@@ -172,7 +180,7 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobi
               </p>
             </div>
             <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
-              {backendConnected ? 'Live 5-agent orchestrator, evidence store & safety gates active.' : 'Waiting for FastAPI server connection.'}
+              {backendConnected ? 'Live 8-agent orchestrator, evidence store & safety gates active.' : 'Waiting for FastAPI server connection.'}
             </p>
           </div>
         )}

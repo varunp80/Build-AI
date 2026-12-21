@@ -1,14 +1,14 @@
 // ---------------------------------------------------------------------------
-// BuildCycle AI — synthetic demo data layer
+// Nexus Cycle AI — synthetic demo data layer
 // All numbers in this file are realistic but deliberately simulated.
 // Replace with API responses when the FastAPI backend is available.
 // ---------------------------------------------------------------------------
 
 export const company = {
-  name: 'BuildCycle AI',
+  name: 'Nexus Cycle AI',
   tagline: 'Plan Smarter. Purchase Better. Waste Less.',
-  legalName: 'BuildCycle Intelligence Pvt. Ltd.',
-  email: 'operations@buildcycle.ai',
+  legalName: 'Nexus Cycle Intelligence Pvt. Ltd.',
+  email: 'operations@nexuscycle.ai',
   phone: '+91 98765 43210',
   address: 'Scheme 54, Vijay Nagar, Indore, Madhya Pradesh 452010',
   gst: '23AABCB1234F1Z5',
@@ -20,7 +20,7 @@ export const demoUser = {
   id: 'usr-001',
   name: 'Aarav Mehta',
   role: 'Project Director',
-  email: 'aarav.mehta@buildcycle.ai',
+  email: 'aarav.mehta@nexuscycle.ai',
   phone: '+91 98260 11223',
   initials: 'AM',
   location: 'Indore, MP',

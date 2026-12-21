@@ -1,0 +1,46 @@
+# Render native service configuration for the Nexus Cycle AI / BuildCycle API.
+#
+# Render dashboard equivalent: create a "Web Service" from this repo, then apply
+# this file (or recreate the service with these settings). No deploy is performed
+# by this file; it only codifies the desired Render service state.
+#
+# Required before first deploy:
+#   - Set BACKEND_SHARED_SECRET in the Render dashboard to the same value used
+#     on the Forge side (forge variables set BACKEND_SHARED_SECRET <secret>).
+#   - Do not commit a real secret; this file commits no values.
+services:
+  - type: web
+    name: nexus-cycle-ai-backend
+    env: python
+    rootDir: .
+    # Render runs `pip install -r requirements.txt` in the repo root.
+    buildCommand: pip install -r requirements.txt
+    # Equivalent to Procfile start command.
+    startCommand: uvicorn src.buildcycle.api.main:app --host 0.0.0.0 --port $PORT
+    # Render health check; public endpoint, no shared-secret required.
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: BACKEND_SHARED_SECRET
+        # Required for /api/v1/jira/* routes. Must match the Forge-side
+        # BACKEND_SHARED_SECRET variable. Set this in the Render dashboard;
+        # never commit a real value here.
+        required: true
+      - key: BUILDCYCLE_DB_PATH
+        # SQLite file path on the persistent disk so mappings/seeded data
+        # survive redeploys (Render disk is mounted at /opt/render/data).
+        value: /opt/render/data/buildcycle_app.db
+      - key: BUILDCYCLE_SEED_WORKSPACE
+        value: "true"
+      - key: PORT
+        value: "8000"
+      - key: BUILDCYCLE_CORS_ORIGIN_REGEX
+        # Override BUILDCYCLE_CORS_ORIGINS in the dashboard with your production
+        # frontend origin (e.g. https://<vercel-app>.vercel.app). No URL is
+        # assumed or hardcoded here.
+        value: ^https://.*\.vercel\.app$
+    # Persistent disk for the file-based SQLite store. Without this, all data
+    # (including jira_project_mappings) is lost on every redeploy.
+    disks:
+      - name: buildcycle-data
+        mountPath: /opt/render/data
+        sizeGiB: 1

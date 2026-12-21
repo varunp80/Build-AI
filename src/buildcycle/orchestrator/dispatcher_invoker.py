@@ -110,6 +110,9 @@ class DispatcherToolInvoker:
             "assess_condition",
             "assess_transfer_authorization",
             "analyse_procurement",
+            "waste_intelligence",
+            "project_risk",
+            "construction_memory",
         }
 
         if tool_name in agent_tools:
@@ -128,6 +131,9 @@ class DispatcherToolInvoker:
             "assess_condition",
             "assess_transfer_authorization",
             "analyse_procurement",
+            "waste_intelligence",
+            "project_risk",
+            "construction_memory",
         }
 
         if tool_name in agent_tools:

@@ -1055,6 +1055,131 @@ class HistoricalAnalysePayload(BaseModel):
     sample: str = "residential"
 
 
+class WasteIntelligencePayload(BaseModel):
+    projectIds: list[str] = Field(min_length=1)
+
+
+class RiskAssessPayload(BaseModel):
+    projectIds: list[str] = Field(default_factory=list)
+    equipmentIds: list[str] = Field(default_factory=list)
+
+
+class ConstructionMemoryPayload(BaseModel):
+    projectIds: list[str] = Field(min_length=1)
+
+
+def _material_to_agent_dict(row: sqlite3.Row) -> dict[str, Any]:
+    """Map a workspace_materials row to the snake_case fields agents expect."""
+    return {
+        "id": row["id"],
+        "project_id": row["project_id"],
+        "name": row["name"],
+        "unit": row["unit"],
+        "required_qty": float(row["required_qty"] or 0),
+        "planned_qty": float(row["required_qty"] or 0),
+        "consumed_qty": float(row["consumed_qty"] or 0),
+        "actual_qty": float(row["consumed_qty"] or 0),
+        "leftover_qty": float(row["leftover_qty"] or 0),
+        "rate": float(row["rate"] or 0),
+        "condition_status": "INSPECTION_REQUIRED",
+        "physical_verified": False,
+        "evidence_ids": [],
+    }
+
+
+def _recovery_to_agent_dict(row: sqlite3.Row) -> dict[str, Any]:
+    """Map a workspace_recovery_items row to the snake_case fields agents expect."""
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "project_id": row["project_id"],
+        "material_name": row["material_name"],
+        "unit": row["unit"],
+        "quantity": float(row["quantity"] or 0),
+        "rate": float(row["rate"] or 0),
+        "condition_status": row["condition_status"] or "INSPECTION_REQUIRED",
+        "physical_verified": bool(row["physical_verified"]),
+        "authorization_granted": bool(row["authorization_granted"]),
+        "evidence_ids": json.loads(row["evidence_ids_json"] or "[]"),
+    }
+
+
+def _build_agent_request(agent_id: str, project_ids: list[str], equipment_ids: list[str] | None = None, conn=None) -> dict[str, Any]:
+    from uuid import uuid4
+    base = {
+        "task_id": f"api-{agent_id}-{uuid4().hex[:8]}",
+        "correlation_id": f"api-{agent_id}-{uuid4().hex[:8]}",
+        "idempotency_key": f"api-{agent_id}-{uuid4().hex[:8]}",
+        "agent_id": agent_id,
+        "option_type": "NONE",
+        "equipment_ids": equipment_ids or [],
+        "project_ids": project_ids,
+        "requirement_refs": [],
+        "supplier_ids": [],
+        "quotation_ids": [],
+        "specific_questions": [],
+        "evidence_scope": [],
+        "constraints": {"as_of_date": _today_iso()},
+        "data_origin": "SYNTHETIC",
+        "deadline_ms": 30000,
+    }
+
+    if conn is None:
+        return base
+
+    extra: dict[str, Any] = {}
+
+    if agent_id == "waste_intelligence":
+        if project_ids:
+            placeholders = ",".join("?" for _ in project_ids)
+            mat_rows = conn.execute(
+                f"SELECT * FROM workspace_materials WHERE project_id IN ({placeholders})",
+                project_ids,
+            ).fetchall()
+            extra["materials"] = [_material_to_agent_dict(r) for r in mat_rows]
+
+    elif agent_id == "project_risk":
+        rec_rows = conn.execute("SELECT * FROM workspace_recovery_items").fetchall()
+        extra["recovery_items"] = [_recovery_to_agent_dict(r) for r in rec_rows]
+        rec_rows = conn.execute("SELECT * FROM workspace_recommendations").fetchall()
+        extra["recommendations"] = [_row_to_recommendation(r) for r in rec_rows]
+
+        gate_statuses: dict[str, str] = {}
+        for item in extra["recovery_items"]:
+            g1 = "PASS" if item.get("physical_verified") else "UNRESOLVED"
+            cs = item.get("condition_status", "")
+            g3 = "PASS" if cs == "READY_FOR_REUSE" else ("FAIL" if cs == "NOT_RECOMMENDED" else "UNRESOLVED")
+            g4 = "PASS" if item.get("authorization_granted") else "UNRESOLVED"
+            for gid, val in (("G1_AVAILABILITY", g1), ("G3_CONDITION", g3), ("G4_AUTHORIZATION", g4)):
+                prev = gate_statuses.get(gid)
+                if prev is None or val in ("FAIL", "UNRESOLVED"):
+                    gate_statuses[gid] = val
+        extra["gate_statuses"] = gate_statuses
+        extra["equipment_conditions"] = []
+
+    elif agent_id == "construction_memory":
+        avail_rows = conn.execute(
+            "SELECT * FROM workspace_recovery_items WHERE kind = 'AVAILABLE' AND quantity > 0"
+        ).fetchall()
+        extra["recovery_items"] = [_recovery_to_agent_dict(r) for r in avail_rows]
+
+        if project_ids:
+            placeholders = ",".join("?" for _ in project_ids)
+            proj_rows = conn.execute(
+                f"SELECT * FROM workspace_projects WHERE id IN ({placeholders})",
+                project_ids,
+            ).fetchall()
+            extra["projects"] = [_row_to_project(conn, r) for r in proj_rows]
+
+        fb_rows = conn.execute("SELECT * FROM consumption_feedback").fetchall()
+        extra["consumption_feedback"] = [dict(r) for r in fb_rows]
+
+    if extra:
+        base["constraints"] = {"as_of_date": _today_iso(), **extra}
+
+    return base
+
+
 def create_workspace_router(get_orchestrator: Any) -> APIRouter:
     """Create workspace REST router bound to the initialized Orchestrator & SQLite store."""
     router = APIRouter(prefix="/api/v1")
@@ -1810,7 +1935,7 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
                 rid,
                 f"{rec_dict['decision']} — {primary_opt['option_id'] if primary_opt else payload.requirementId}",
                 "Recovery" if "REUSE" in rec_dict["decision"] else "Review",
-                "Multi-Agent Orchestrator (5 Agents)",
+                "Multi-Agent Orchestrator (8 Agents)",
                 conf_pct,
                 risk,
                 rec_dict["rationale"],
@@ -1906,6 +2031,39 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
                 "severity": "High" if abs(variance) >= 10 else ("Medium" if abs(variance) >= 5 else "Low"),
             })
         return {"records": records, "totalCostImpact": round(sum(r["costImpact"] for r in records), 2)}
+
+
+    @router.post("/waste/intelligence")
+    async def waste_intelligence(payload: WasteIntelligencePayload):
+        orch, _, conn = _ctx()
+        req = _build_agent_request("waste_intelligence", payload.projectIds, conn=conn)
+        result = orch.invoke("waste_intelligence", req)
+        if isinstance(result, dict) and result.get("error_code"):
+            raise HTTPException(500, result.get("message", "Waste intelligence failed"))
+        return result
+
+
+    @router.post("/risk/assess")
+    async def risk_assess(payload: RiskAssessPayload):
+        if not payload.projectIds and not payload.equipmentIds:
+            raise HTTPException(422, "At least one project_id or equipment_id is required")
+        orch, _, conn = _ctx()
+        req = _build_agent_request("project_risk", payload.projectIds, payload.equipmentIds, conn=conn)
+        result = orch.invoke("project_risk", req)
+        if isinstance(result, dict) and result.get("error_code"):
+            raise HTTPException(500, result.get("message", "Project risk assessment failed"))
+        return result
+
+
+    @router.post("/construction/memory")
+    async def construction_memory(payload: ConstructionMemoryPayload):
+        orch, _, conn = _ctx()
+        req = _build_agent_request("construction_memory", payload.projectIds, conn=conn)
+        result = orch.invoke("construction_memory", req)
+        if isinstance(result, dict) and result.get("error_code"):
+            raise HTTPException(500, result.get("message", "Construction memory failed"))
+        return result
+
 
     @router.get("/documents/{document_id}")
     async def get_document_meta(document_id: str):

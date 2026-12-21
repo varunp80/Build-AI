@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+import threading
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -83,6 +84,7 @@ class BuildCycleStoreAdapter:
     def __init__(self, db_path: str = ":memory:") -> None:
         self.db_path = str(db_path)
         self.conn: sqlite3.Connection = init_db(self.db_path)
+        self._db_lock = threading.RLock()
 
         # In-memory caches for documents and evidence (Dev 2 interface)
         self.documents: dict[str, Document] = {}
@@ -119,7 +121,7 @@ class BuildCycleStoreAdapter:
 
     def _sync_documents_from_db(self) -> None:
         """Load documents from SQLite into in-memory cache."""
-        rows = self.conn.execute(
+        rows = self._execute(
             "SELECT document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, "
             "document_version, content_hash, signed, observed_in_person, verifier_json, uri, registered_at "
             "FROM documents"
@@ -130,7 +132,7 @@ class BuildCycleStoreAdapter:
 
     def _sync_evidence_from_db(self) -> None:
         """Load evidence from SQLite into in-memory cache."""
-        rows = self.conn.execute(
+        rows = self._execute(
             "SELECT evidence_id, body_json FROM evidence"
         ).fetchall()
         for row in rows:
@@ -142,7 +144,7 @@ class BuildCycleStoreAdapter:
 
     def _sync_records_from_db(self) -> None:
         """Load records from SQLite into in-memory cache."""
-        rows = self.conn.execute(
+        rows = self._execute(
             "SELECT entity_type, entity_id, body_json FROM entities_current"
         ).fetchall()
         for row in rows:
@@ -154,6 +156,19 @@ class BuildCycleStoreAdapter:
 
     def close(self) -> None:
         self.conn.close()
+
+    def _execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
+        """Execute a SQL statement with a reentrant lock to serialize cross-thread access.
+
+        The underlying SQLite connection is shared with ``DispatcherToolInvoker`` and may
+        be used from multiple orchestrator threads (via ThreadPoolExecutor).  SQLite's
+        ``check_same_thread=False`` only permits cross-thread use; it does not make the
+        connection object itself thread-safe.  This lock serializes all access so that
+        concurrent reads/writes from parallel agent runs cannot corrupt the connection
+        state or interleave transactions.
+        """
+        with self._db_lock:
+            return self.conn.execute(sql, params)
 
     # ------------------------------------------------------------------
     # Documents and evidence (Dev 2 interface)
@@ -196,7 +211,7 @@ class BuildCycleStoreAdapter:
         signed_int = None if document.signed is None else (1 if document.signed else 0)
         obs_int = None if document.observed_in_person is None else (1 if document.observed_in_person else 0)
 
-        self.conn.execute(
+        self._execute(
             "INSERT OR REPLACE INTO documents (document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, "
             "document_version, content_hash, signed, observed_in_person, verifier_json, uri, registered_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -217,7 +232,7 @@ class BuildCycleStoreAdapter:
                 now,
             ),
         )
-        self.conn.execute(
+        self._execute(
             "INSERT OR IGNORE INTO document_versions (document_id, document_version, doc_type, tier, reliability, "
             "data_origin, issuer, issued_at, content_hash, signed, observed_in_person, verifier_json, uri, registered_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -241,7 +256,7 @@ class BuildCycleStoreAdapter:
         if document.content:
             from backend.app.store.hashing import canonicalize_location, compute_location_hash
             loc = canonicalize_location({"clause": "body", "char_start": 0, "char_end": len(document.content)})
-            self.conn.execute(
+            self._execute(
                 "INSERT OR IGNORE INTO passages (document_id, document_version, location_json, location_hash, text) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (
@@ -256,7 +271,7 @@ class BuildCycleStoreAdapter:
         return document
 
     def get_document(self, document_id: str) -> Document:
-        row = self.conn.execute(
+        row = self._execute(
             "SELECT document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, "
             "document_version, content_hash, signed, observed_in_person, verifier_json, uri, registered_at "
             "FROM documents WHERE document_id = ?",
@@ -321,7 +336,7 @@ class BuildCycleStoreAdapter:
         self._evidence_key[key] = evidence_id
 
         # Persist to SQLite
-        self.conn.execute(
+        self._execute(
             "INSERT OR REPLACE INTO evidence (evidence_id, document_id, document_version, location_hash, body_json, supersedes_evidence_id, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
@@ -338,7 +353,7 @@ class BuildCycleStoreAdapter:
         return copy.deepcopy(evidence)
 
     def get_evidence(self, evidence_id: str) -> dict[str, Any]:
-        row = self.conn.execute(
+        row = self._execute(
             "SELECT body_json FROM evidence WHERE evidence_id = ?", (evidence_id,)
         ).fetchone()
         if row:
@@ -468,7 +483,7 @@ class BuildCycleStoreAdapter:
             raise StoreValidationError(str(exc)) from exc
 
     def record_exists(self, entity_type: str, entity_id: str) -> bool:
-        row = self.conn.execute(
+        row = self._execute(
             "SELECT 1 FROM entities_current WHERE entity_type = ? AND entity_id = ?",
             (entity_type, entity_id),
         ).fetchone()
@@ -484,7 +499,7 @@ class BuildCycleStoreAdapter:
         if limit < 1 or limit > 100:
             raise StoreValidationError("limit must be between 1 and 100")
         filters = filters or {}
-        rows = self.conn.execute(
+        rows = self._execute(
             "SELECT body_json FROM entities_current WHERE entity_type = ? ORDER BY entity_id ASC",
             (entity_type,),
         ).fetchall()
@@ -504,7 +519,7 @@ class BuildCycleStoreAdapter:
         return StoreSearchResult(records=page, next_cursor=next_cursor, total_estimate=len(matches))
 
     def find_by_field(self, entity_type: str, field: str, value: Any) -> list[dict[str, Any]]:
-        rows = self.conn.execute(
+        rows = self._execute(
             "SELECT body_json FROM entities_current WHERE entity_type = ? ORDER BY entity_id ASC",
             (entity_type,),
         ).fetchall()
@@ -532,25 +547,26 @@ class BuildCycleStoreAdapter:
             from backend.app.audit.service import save_agent_run
             result_obj = record.get("result_obj") if "result_obj" in record else record.get("result")
             error_obj = record.get("error_obj") if "error_obj" in record else record.get("error")
-            save_agent_run(
-                self.conn,
-                task_id=record.get("task_id", ""),
-                correlation_id=record.get("correlation_id") or record.get("task_id", ""),
-                agent_id=record.get("agent_id", ""),
-                idempotency_key=record.get("idempotency_key", ""),
-                args_hash=record.get("request_hash", ""),
-                prompt_hash=record.get("prompt_hash") or "",
-                model_id=record.get("model_id", "deterministic"),
-                request_obj=record.get("request_obj", {"agent_id": record.get("agent_id", "")}),
-                result_obj=result_obj,
-                status=record.get("status", "PARTIAL"),
-                error_obj=error_obj,
-                orchestration_run_id=record.get("orchestration_run_id"),
-                started_at=_ts(record.get("started_at")),
-                finished_at=_ts(record.get("finished_at")),
-                input_tokens=record.get("input_tokens"),
-                output_tokens=record.get("output_tokens"),
-            )
+            with self._db_lock:
+                save_agent_run(
+                    self.conn,
+                    task_id=record.get("task_id", ""),
+                    correlation_id=record.get("correlation_id") or record.get("task_id", ""),
+                    agent_id=record.get("agent_id", ""),
+                    idempotency_key=record.get("idempotency_key", ""),
+                    args_hash=record.get("request_hash", ""),
+                    prompt_hash=record.get("prompt_hash") or "",
+                    model_id=record.get("model_id", "deterministic"),
+                    request_obj=record.get("request_obj", {"agent_id": record.get("agent_id", "")}),
+                    result_obj=result_obj,
+                    status=record.get("status", "PARTIAL"),
+                    error_obj=error_obj,
+                    orchestration_run_id=record.get("orchestration_run_id"),
+                    started_at=_ts(record.get("started_at")),
+                    finished_at=_ts(record.get("finished_at")),
+                    input_tokens=record.get("input_tokens"),
+                    output_tokens=record.get("output_tokens"),
+                )
         except Exception:
             # If audit logging fails, don't break the agent run
             pass

@@ -133,6 +133,9 @@ AGENT_IDS = (
     "assess_condition",
     "assess_transfer_authorization",
     "analyse_procurement",
+    "waste_intelligence",
+    "project_risk",
+    "construction_memory",
 )
 ORCHESTRATOR = "orchestrator"
 TEST = "test_harness"
@@ -150,9 +153,12 @@ DEFAULT_ALLOWED_CALLERS: dict[str, set[str]] = {
     "assess_condition": {ORCHESTRATOR, TEST},
     "assess_transfer_authorization": {ORCHESTRATOR, TEST},
     "analyse_procurement": {ORCHESTRATOR, TEST},
+    "waste_intelligence": {ORCHESTRATOR, TEST},
+    "project_risk": {ORCHESTRATOR, TEST},
+    "construction_memory": {ORCHESTRATOR, TEST},
     "validate_schema": {ORCHESTRATOR, TEST} | _all_agents(),
     "get_record": {ORCHESTRATOR, TEST} | _all_agents(),
-    "search_records": {ORCHESTRATOR, TEST, "discover_assets", "assess_condition", "analyse_procurement"},
+    "search_records": {ORCHESTRATOR, TEST, "discover_assets", "assess_condition", "analyse_procurement", "waste_intelligence", "project_risk", "construction_memory"},
     "search_passages": {ORCHESTRATOR, TEST} | _all_agents(),
     "read_document_region": {ORCHESTRATOR, TEST} | _all_agents(),
     "validate_evidence": {ORCHESTRATOR, TEST} | _all_agents(),
@@ -170,6 +176,9 @@ NEVER_CALLABLE_BY_AGENTS = {
     "assess_condition",
     "assess_transfer_authorization",
     "analyse_procurement",
+    "waste_intelligence",
+    "project_risk",
+    "construction_memory",
     "orchestrate_equipment_decision",
     "propose_update",
     "create_handoff",
@@ -182,6 +191,9 @@ AGENT_MAY_CALL: dict[str, set[str]] = {
     "assess_condition": {"get_record", "search_records", "search_passages", "read_document_region", "validate_evidence"},
     "assess_transfer_authorization": {"get_record", "search_passages", "read_document_region", "validate_evidence"},
     "analyse_procurement": {"get_record", "search_records", "search_passages", "read_document_region", "compute_cost_schedule", "validate_evidence"},
+    "waste_intelligence": {"get_record", "search_records", "search_passages", "read_document_region", "validate_evidence"},
+    "project_risk": {"get_record", "search_records", "search_passages", "read_document_region", "validate_evidence"},
+    "construction_memory": {"get_record", "search_records", "search_passages", "read_document_region", "validate_evidence"},
 }
 
 

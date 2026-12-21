@@ -140,7 +140,7 @@ export default function ProjectDetails() {
 
   const exportSummary = () => {
     const rows = [
-      ['BuildCycle AI — Project Summary'],
+      ['Nexus Cycle AI — Project Summary'],
       ['Project', project.name],
       ['Code', project.code],
       ['Location', project.location],

@@ -58,7 +58,7 @@ export default function Reports() {
 
   const downloadCSV = (report) => {
     const csv = report.rows.map((row) => row.map((cell) => `"${cell ?? ''}"`).join(',')).join('\n');
-    const blob = new Blob([`"BuildCycle AI — ${report.title}"\n"Generated ${new Date().toLocaleString('en-IN')}"\n\n${csv}`], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([`"Nexus Cycle AI — ${report.title}"\n"Generated ${new Date().toLocaleString('en-IN')}"\n\n${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -73,7 +73,7 @@ export default function Reports() {
     try {
       await refreshWorkspace({ silent: true });
       const summary = [
-        ['BuildCycle AI — Analytics Summary'],
+        ['Nexus Cycle AI — Analytics Summary'],
         ['Reporting range', rangeLabel],
         ['Live SQLite potential savings', stats.potentialSavings],
         ['Total estimated savings', totalSavings],

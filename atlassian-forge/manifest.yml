@@ -1,0 +1,52 @@
+app:
+  id: "ari:cloud:ecosystem::app/791cfec4-8078-48a0-a4b6-0b0d8fdad51e"
+  description: "Construction intelligence platform - 8 specialist agent orchestration"
+  licensing:
+    enabled: true
+  runtime:
+    name: nodejs26.x
+    memoryMB: 256
+    architecture: arm64
+
+modules:
+  # Jira project page module - displays Nexus Cycle AI integration status
+  # within a Jira project's tab navigation.
+  jira:projectPage:
+    - key: nexus-cycle-ai-page
+      resource: nexus-main
+      resolver:
+        function: resolver
+      title: "Nexus Cycle AI"
+      layout: native
+
+  # Forge function implementing the resolver handler.
+  # The Custom UI invokes this via @forge/bridge.invoke('nexusResolver', payload).
+  function:
+    - key: resolver
+      handler: resolver.handler
+
+# Custom UI resource pointing to the built frontend output directory.
+# The Vite build outputs to dist/, containing index.html and static assets.
+resources:
+  - key: nexus-main
+    path: dist
+
+permissions:
+  scopes:
+    - read:jira-work
+
+  # External egress permissions for backend communication.
+  # The resolver makes HTTP calls to the Nexus Cycle AI backend URL,
+  # which is configured via Forge variables (BACKEND_EGRESS_URL),
+  # not via hardcoded values in source code.
+  external:
+    fetch:
+      # Egress is allowed to the backend host(s) listed here.
+      # Add the actual backend hostname(s) per deployment; do NOT use
+      # localhost or 127.0.0.1 for production egress.
+      # (Currently none configured - BACKEND_EGRESS_URL is not set.)
+      backend: []
+
+# Forge variables (set via CLI, not hardcoded in source):
+#   forge variables set BACKEND_EGRESS_URL <backend-url>
+#   or: forge kvs set backend_url <backend-url>
