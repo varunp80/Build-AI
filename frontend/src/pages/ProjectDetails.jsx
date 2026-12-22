@@ -25,6 +25,7 @@ import ProjectForm from '../components/ProjectForm';
 import DataTable from '../components/DataTable';
 import { SectionCard, ProgressBar, EmptyState, InfoBanner, DemoTag } from '../components/Ui';
 import { formatCurrency, formatDate, formatNumber } from '../utils/format';
+import { getCementEstimationState } from '../utils/estimationInsight';
 
 const materialRates = { Cement: 350, Steel: 64, Sand: 1500, Aggregate: 1100, Bricks: 9 };
 
@@ -49,6 +50,8 @@ export default function ProjectDetails() {
   });
   const [submitting, setSubmitting] = useState(false);
   const [historical, setHistorical] = useState(null);
+  const [historicalLoading, setHistoricalLoading] = useState(false);
+  const [historicalError, setHistoricalError] = useState('');
 
   const project = projects.find((item) => item.id === id);
 
@@ -58,14 +61,30 @@ export default function ProjectDetails() {
 
   useEffect(() => {
     let cancelled = false;
-    if (!project) return undefined;
+    if (!project || !project.area || Number(project.area) <= 0) {
+      setHistorical(null);
+      setHistoricalLoading(false);
+      setHistoricalError('');
+      return undefined;
+    }
+    setHistoricalLoading(true);
+    setHistoricalError('');
     getHistoricalAnalysis({ area: project.area, constructionType: project.constructionType })
       .then((data) => {
-        if (!cancelled) setHistorical(data);
+        if (!cancelled) {
+          setHistorical(data);
+          setHistoricalLoading(false);
+        }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!cancelled) {
+          setHistorical(null);
+          setHistoricalError(err?.message || 'Historical cement baseline is currently unavailable.');
+          setHistoricalLoading(false);
+        }
+      });
     return () => { cancelled = true; };
-  }, [project, getHistoricalAnalysis]);
+  }, [project?.id, project?.area, project?.constructionType, getHistoricalAnalysis]);
 
   if (!project) {
     return (
@@ -97,9 +116,11 @@ export default function ProjectDetails() {
     };
   });
   const totalMaterialValue = materials.reduce((sum, material) => sum + material.value, 0);
-  const cementHist = historical?.materials?.find((m) => m.name === 'Cement');
-  const cementEstimate = cementHist?.baseline || 0;
-  const cementRate = cementHist?.rate || 0.24;
+  const cementEstimateState = getCementEstimationState({
+    historical,
+    loading: historicalLoading,
+    error: historicalError,
+  });
 
   const handleUpdate = async (data) => {
     setSubmitting(true);
@@ -309,10 +330,16 @@ export default function ProjectDetails() {
               </span>
               <div>
                 <p className="text-xs font-bold text-navy">Historical cement baseline for {formatNumber(project.area)} sq. ft.</p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  Using completed projects, the preliminary baseline is approximately <strong>{formatNumber(cementEstimate)} cement bags</strong> at {cementRate} bags per sq. ft.
-                  This is an area-based estimate, not a BOQ quantity. Confirm structural drawings and specifications before procurement.
-                </p>
+                {cementEstimateState.status === 'ready' ? (
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    Using completed projects, the preliminary baseline is approximately <strong>{formatNumber(cementEstimateState.baseline)} cement bags</strong> at {cementEstimateState.rate} bags per sq. ft.
+                    This is an area-based estimate, not a BOQ quantity. Confirm structural drawings and specifications before procurement.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    {cementEstimateState.reason}
+                  </p>
+                )}
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Link to={`/historical?analyse=1&area=${project.area}`} className="btn-secondary py-1.5 text-[10px]">
                     View historical analysis <ArrowRight size={11} />
