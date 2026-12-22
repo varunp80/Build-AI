@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from .connection import (
-    PostgresConnectionAdapter,
+    _is_pg_adapter,
     connect_postgres,
     connect_sqlite,
     is_postgres_url,
@@ -90,7 +90,7 @@ def run_migrations(conn: Any, migrations_dir: Path | None = None) -> list[str]:
     if not mdir.exists():
         raise FileNotFoundError(f"Migrations directory not found: {mdir}")
 
-    is_pg = isinstance(conn, PostgresConnectionAdapter)
+    is_pg = _is_pg_adapter(conn)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS schema_migrations (

@@ -16,6 +16,7 @@ if _BACKEND_DIR.exists() and str(_BACKEND_DIR) not in sys.path:
 from backend.app.audit.service import record_tool_call, verify_no_agent_to_agent_calls
 from backend.app.database.connection import PostgresConnectionAdapter, redact_database_url, transaction
 from backend.app.database.migrations import init_db
+from backend.app.store.services.store_service import BuildCycleStore
 from buildcycle.api.main import app
 from buildcycle.api.workspace_service import ensure_workspace_seeded
 from buildcycle.store.adapter import BuildCycleStoreAdapter
@@ -108,18 +109,18 @@ def test_postgres_crud_and_nested_savepoint_transactions(pg_conn):
     with transaction(conn):
         conn.execute(
             "INSERT OR REPLACE INTO documents "
-            "(document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, content_hash, ingested_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (doc_id, "ASSET_REGISTER", "T1", "HIGH", "SYNTHETIC", "Test", "2026-12-22", "hash1", "2026-12-22T00:00:00Z"),
+            "(document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, document_version, content_hash, registered_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (doc_id, "ASSET_REGISTER", "T1", "HIGH", "SYNTHETIC", "Test", "2026-12-22", "1", "hash1", "2026-12-22T00:00:00Z"),
         )
         # Nested savepoint rollback must not roll back the outer document insert
         with pytest.raises(RuntimeError):
             with transaction(conn):
                 conn.execute(
                     "INSERT INTO documents "
-                    "(document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, content_hash, ingested_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (f"{doc_id}-INNER", "ASSET_REGISTER", "T1", "HIGH", "SYNTHETIC", "Test", "2026-12-22", "hash2", "2026-12-22T00:00:00Z"),
+                    "(document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, document_version, content_hash, registered_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (f"{doc_id}-INNER", "ASSET_REGISTER", "T1", "HIGH", "SYNTHETIC", "Test", "2026-12-22", "1", "hash2", "2026-12-22T00:00:00Z"),
                 )
                 raise RuntimeError("Force inner savepoint rollback")
 
@@ -132,8 +133,9 @@ def test_postgres_crud_and_nested_savepoint_transactions(pg_conn):
 def test_postgres_workspace_seeding_and_audit_logging(pg_conn):
     conn, url = pg_conn
     store = BuildCycleStoreAdapter(url)
+    raw_store = BuildCycleStore(url, conn=store.conn)
     try:
-        ensure_workspace_seeded(store.conn, store)
+        ensure_workspace_seeded(store.conn, raw_store)
         proj = store.conn.execute("SELECT id, name FROM workspace_projects WHERE id = ?", ("prj-beta",)).fetchone()
         assert proj is not None
         assert proj["name"] == "Project Beta"

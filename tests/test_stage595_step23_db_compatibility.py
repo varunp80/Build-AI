@@ -173,3 +173,16 @@ def test_sqlite_init_db_still_applies_all_migrations(tmp_path):
         }.issubset(versions)
     finally:
         conn.close()
+
+
+def test_app_and_backend_app_database_connection_share_identity_and_locks(tmp_path):
+    import app.database.connection as app_conn_mod
+    import backend.app.database.connection as backend_conn_mod
+
+    assert app_conn_mod is backend_conn_mod
+    conn = backend_conn_mod.connect_sqlite(tmp_path / "shared_lock.db")
+    try:
+        assert app_conn_mod.connection_lock(conn) is backend_conn_mod.connection_lock(conn)
+    finally:
+        backend_conn_mod.release_connection_lock(conn)
+        conn.close()

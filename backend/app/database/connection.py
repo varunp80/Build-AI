@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import sys
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -181,6 +182,8 @@ class PostgresCursorAdapter:
 class PostgresConnectionAdapter:
     """DB-API-like adapter over a pooled SQLAlchemy PostgreSQL Engine."""
 
+    _is_postgres_adapter = True
+
     def __init__(self, engine: Any, database_url: str) -> None:
         self.engine = engine
         self.database_url = redact_database_url(database_url)
@@ -277,9 +280,13 @@ def connect_postgres(
     return PostgresConnectionAdapter(engine, database_url)
 
 
+def _is_pg_adapter(conn: Any) -> bool:
+    return isinstance(conn, PostgresConnectionAdapter) or bool(getattr(conn, "_is_postgres_adapter", False))
+
+
 def connection_lock(conn: Any) -> threading.RLock:
     """Return a re-entrant lock bound to a specific database connection."""
-    if isinstance(conn, PostgresConnectionAdapter):
+    if _is_pg_adapter(conn):
         return conn._lock
     key = id(conn)
     with _LOCK_GUARD:
@@ -316,7 +323,7 @@ def connect_sqlite(db_path: str | Path) -> sqlite3.Connection:
 @contextmanager
 def transaction(conn: Any, immediate: bool = False) -> Iterator[Any]:
     """Execute a block inside an explicit transaction (supports SQLite and PostgreSQL)."""
-    if isinstance(conn, PostgresConnectionAdapter):
+    if _is_pg_adapter(conn):
         with conn._lock:
             if conn._tx_conn is not None:
                 conn._savepoint_depth += 1
@@ -366,3 +373,9 @@ def transaction(conn: Any, immediate: bool = False) -> Iterator[Any]:
             except Exception:
                 conn.execute("ROLLBACK;")
                 raise
+
+
+# Ensure `app.database.connection` and `backend.app.database.connection` resolve
+# to the exact same module object so `_CONN_LOCKS` and adapter classes are never split.
+for _alias in ("app.database.connection", "backend.app.database.connection"):
+    sys.modules.setdefault(_alias, sys.modules[__name__])
