@@ -1218,6 +1218,9 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         acts = [dict(r) for r in conn.execute("SELECT * FROM workspace_activities ORDER BY created_at DESC LIMIT 25").fetchall()]
         agents = _agent_catalog_with_runs(conn)
         runs = [dict(r) for r in conn.execute("SELECT run_id, agent_id, status, started_at, finished_at FROM agent_runs ORDER BY rowid DESC LIMIT 30").fetchall()]
+        from backend.app.database.connection import safe_database_metadata
+
+        db_meta = safe_database_metadata(raw_store.db_path)
         return {
             "projects": projects,
             "materials": materials,
@@ -1230,7 +1233,9 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
             "activities": acts,
             "agents": agents,
             "agentRuns": runs,
-            "dbPath": raw_store.db_path,
+            "dbBackend": db_meta["db_backend"],
+            "dbName": db_meta["db_name"],
+            "dbPath": db_meta["db_name"],
         }
 
     @router.post("/workspace/reset-demo")

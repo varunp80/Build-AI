@@ -69,6 +69,21 @@ def redact_database_url(target: str | Path) -> str:
     return urlunparse(parsed._replace(netloc=netloc))
 
 
+def safe_database_metadata(target: str | Path | None) -> dict[str, str]:
+    """Return non-secret database metadata (`db_backend`, `db_name`) without credentials, hosts, or usernames."""
+    if not target:
+        return {"db_backend": "SQLite", "db_name": "unknown"}
+    raw = str(target).strip()
+    redacted = redact_database_url(raw)
+    if is_postgres_url(redacted):
+        parsed = urlparse(redacted)
+        db_name = (parsed.path or "").strip("/").split("/")[0] or "postgresql"
+        return {"db_backend": "PostgreSQL", "db_name": db_name}
+    if redacted == ":memory:":
+        return {"db_backend": "SQLite", "db_name": ":memory:"}
+    return {"db_backend": "SQLite", "db_name": Path(redacted).name or "sqlite.db"}
+
+
 def _replace_qmark_placeholders(sql: str) -> tuple[str, int]:
     """Convert SQLite `?` placeholders outside string literals to `:p0, :p1, ...`."""
     out: list[str] = []

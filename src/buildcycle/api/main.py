@@ -123,10 +123,12 @@ async def lifespan(app: FastAPI):
         and hasattr(invoker, "raw_store")
     ):
         ensure_workspace_seeded(invoker.raw_store.conn, invoker.raw_store)
-    from backend.app.database.connection import redact_database_url
+    from backend.app.database.connection import redact_database_url, safe_database_metadata
 
     safe_db_label = redact_database_url(db_path)
-    app.state.db_path = safe_db_label
+    db_meta = safe_database_metadata(db_path)
+    app.state.db_meta = db_meta
+    app.state.db_path = db_meta["db_name"]
     orchestrator = Orchestrator(invoker)
     logger.info("BuildCycle API initialized (db_path=%s)", safe_db_label)
     yield
@@ -378,10 +380,13 @@ async def root_status():
 @app.get("/api/v1/health")
 @app.get("/health")
 async def health_check():
+    db_meta = getattr(app.state, "db_meta", None) or {}
     return {
         "status": "healthy",
         "service": "buildcycle-api",
         "db_path": getattr(app.state, "db_path", None),
+        "db_backend": db_meta.get("db_backend"),
+        "db_name": db_meta.get("db_name"),
         "workspace_enabled": True,
     }
 

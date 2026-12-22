@@ -444,3 +444,63 @@ def test_production_cors_and_root_health_endpoints(tmp_path, monkeypatch):
         actual = client.get("/api/v1/workspace/bootstrap", headers={"Origin": vercel_origin})
         assert actual.status_code == 200
         assert actual.headers.get("access-control-allow-origin") == vercel_origin
+
+
+def test_bootstrap_and_health_never_expose_database_credentials(tmp_path, monkeypatch):
+    """Bootstrap and health endpoints must return safe db metadata and never leak URLs, hosts, users, or passwords."""
+    import json
+    from backend.app.database.connection import safe_database_metadata
+
+    secret_pg_url = "postgresql://secret_user:super_secret_pw_123@ep-secret-host.us-east-1.aws.neon.tech/neondb?sslmode=require"
+    pg_meta = safe_database_metadata(secret_pg_url)
+    assert pg_meta == {"db_backend": "PostgreSQL", "db_name": "neondb"}
+
+    sqlite_meta = safe_database_metadata(str(tmp_path / "buildcycle_app.db"))
+    assert sqlite_meta == {"db_backend": "SQLite", "db_name": "buildcycle_app.db"}
+
+    db_path = tmp_path / "workspace_redaction.db"
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BUILDCYCLE_SEED_WORKSPACE", "true")
+
+    with TestClient(app) as client:
+        # SQLite mode check
+        health_sqlite = client.get("/api/v1/health")
+        assert health_sqlite.status_code == 200
+        hs_json = health_sqlite.json()
+        assert hs_json["db_backend"] == "SQLite"
+        assert hs_json["db_name"] == "workspace_redaction.db"
+        assert hs_json["db_path"] == "workspace_redaction.db"
+
+        boot_sqlite = client.get("/api/v1/workspace/bootstrap")
+        assert boot_sqlite.status_code == 200
+        bs_json = boot_sqlite.json()
+        assert bs_json["dbBackend"] == "SQLite"
+        assert bs_json["dbName"] == "workspace_redaction.db"
+        assert bs_json["dbPath"] == "workspace_redaction.db"
+
+        # Simulated PostgreSQL raw_store.db_path / app.state check
+        from buildcycle.api.main import orchestrator as live_orch
+        monkeypatch.setattr(live_orch.invoke.raw_store, "db_path", secret_pg_url)
+        app.state.db_meta = pg_meta
+        app.state.db_path = pg_meta["db_name"]
+
+        boot_pg = client.get("/api/v1/workspace/bootstrap")
+        assert boot_pg.status_code == 200
+        bp_text = json.dumps(boot_pg.json())
+        assert "super_secret_pw_123" not in bp_text
+        assert "secret_user" not in bp_text
+        assert "ep-secret-host.us-east-1.aws.neon.tech" not in bp_text
+        assert "postgresql://" not in bp_text
+        assert boot_pg.json()["dbBackend"] == "PostgreSQL"
+        assert boot_pg.json()["dbName"] == "neondb"
+        assert boot_pg.json()["dbPath"] == "neondb"
+
+        health_pg = client.get("/api/v1/health")
+        assert health_pg.status_code == 200
+        hp_text = json.dumps(health_pg.json())
+        assert "super_secret_pw_123" not in hp_text
+        assert "secret_user" not in hp_text
+        assert "ep-secret-host.us-east-1.aws.neon.tech" not in hp_text
+        assert health_pg.json()["db_backend"] == "PostgreSQL"
+        assert health_pg.json()["db_name"] == "neondb"
+        assert health_pg.json()["db_path"] == "neondb"
