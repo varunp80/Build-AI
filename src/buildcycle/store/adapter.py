@@ -270,25 +270,27 @@ class BuildCycleStoreAdapter:
                     document.content,
                 ),
             )
-        self.conn.commit()
+        with self._db_lock:
+            self.conn.commit()
         return document
 
     def get_document(self, document_id: str) -> Document:
-        row = self._execute(
-            "SELECT document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, "
-            "document_version, content_hash, signed, observed_in_person, verifier_json, uri, registered_at "
-            "FROM documents WHERE document_id = ?",
-            (document_id,),
-        ).fetchone()
-        if row:
-            cached = self.documents.get(document_id)
-            if cached and cached.content and cached.version == row[7]:
-                return cached
-            doc = self._row_to_document(row)
-            self.documents[doc.document_id] = doc
-            return doc
-        if document_id in self.documents:
-            return self.documents[document_id]
+        with self._db_lock:
+            row = self._execute(
+                "SELECT document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, "
+                "document_version, content_hash, signed, observed_in_person, verifier_json, uri, registered_at "
+                "FROM documents WHERE document_id = ?",
+                (document_id,),
+            ).fetchone()
+            if row:
+                cached = self.documents.get(document_id)
+                if cached and cached.content and cached.version == row[7]:
+                    return cached
+                doc = self._row_to_document(row)
+                self.documents[doc.document_id] = doc
+                return doc
+            if document_id in self.documents:
+                return self.documents[document_id]
         raise UnknownEntityError(f"Unknown document_id: {document_id}")
 
     def register_evidence(
@@ -304,14 +306,15 @@ class BuildCycleStoreAdapter:
         if not document.content:
             from backend.app.evidence.service import register_evidence as dev1_register_evidence
             try:
-                ev = dev1_register_evidence(
-                    self.conn,
-                    document_id=document_id,
-                    location=location or {},
-                    document_version=document.version,
-                    supports=supports,
-                    supersedes_evidence_id=supersedes_evidence_id,
-                )
+                with self._db_lock:
+                    ev = dev1_register_evidence(
+                        self.conn,
+                        document_id=document_id,
+                        location=location or {},
+                        document_version=document.version,
+                        supports=supports,
+                        supersedes_evidence_id=supersedes_evidence_id,
+                    )
                 self._evidence[ev["evidence_id"]] = ev
                 return copy.deepcopy(ev)
             except Exception:
@@ -338,53 +341,56 @@ class BuildCycleStoreAdapter:
         self._evidence[evidence_id] = evidence
         self._evidence_key[key] = evidence_id
 
-        # Persist to SQLite
-        self._execute(
-            "INSERT OR REPLACE INTO evidence (evidence_id, document_id, document_version, location_hash, body_json, supersedes_evidence_id, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (
-                evidence_id,
-                evidence["source_document_id"],
-                evidence["document_version"],
-                hashlib.sha256(json.dumps(evidence["location"], sort_keys=True).encode()).hexdigest()[:16],
-                json.dumps(evidence),
-                evidence.get("supersedes_evidence_id"),
-                utc_now_iso(),
+        with self._db_lock:
+            self._execute(
+                "INSERT OR REPLACE INTO evidence (evidence_id, document_id, document_version, location_hash, body_json, supersedes_evidence_id, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    evidence_id,
+                    evidence["source_document_id"],
+                    evidence["document_version"],
+                    hashlib.sha256(json.dumps(evidence["location"], sort_keys=True).encode()).hexdigest()[:16],
+                    json.dumps(evidence),
+                    evidence.get("supersedes_evidence_id"),
+                    utc_now_iso(),
+                )
             )
-        )
-        self.conn.commit()
+            self.conn.commit()
         return copy.deepcopy(evidence)
 
     def get_evidence(self, evidence_id: str) -> dict[str, Any]:
-        row = self._execute(
-            "SELECT body_json FROM evidence WHERE evidence_id = ?", (evidence_id,)
-        ).fetchone()
-        if row:
-            ev = json.loads(row[0])
-            self._evidence[evidence_id] = ev
-            return copy.deepcopy(ev)
-        if evidence_id in self._evidence:
-            return copy.deepcopy(self._evidence[evidence_id])
+        with self._db_lock:
+            row = self._execute(
+                "SELECT body_json FROM evidence WHERE evidence_id = ?", (evidence_id,)
+            ).fetchone()
+            if row:
+                ev = json.loads(row[0])
+                self._evidence[evidence_id] = ev
+                return copy.deepcopy(ev)
+            if evidence_id in self._evidence:
+                return copy.deepcopy(self._evidence[evidence_id])
         raise EvidenceUnresolvableError(f"Unknown evidence_id: {evidence_id}")
 
     def all_evidence(self) -> list[dict[str, Any]]:
-        self._sync_evidence_from_db()
-        return [copy.deepcopy(e) for e in self._evidence.values()]
+        with self._db_lock:
+            self._sync_evidence_from_db()
+            return [copy.deepcopy(e) for e in self._evidence.values()]
 
     def find_evidence(self, *, document_id: str | None = None, supports: tuple[str, str] | None = None) -> list[dict[str, Any]]:
-        self._sync_evidence_from_db()
-        out = []
-        for evidence in self._evidence.values():
-            if document_id and evidence["source_document_id"] != document_id:
-                continue
-            if supports:
-                if not any(
-                    s.get("entity_id") == supports[0] and s.get("attribute") == supports[1]
-                    for s in evidence.get("supports", [])
-                ):
+        with self._db_lock:
+            self._sync_evidence_from_db()
+            out = []
+            for evidence in self._evidence.values():
+                if document_id and evidence["source_document_id"] != document_id:
                     continue
-            out.append(copy.deepcopy(evidence))
-        return out
+                if supports:
+                    if not any(
+                        s.get("entity_id") == supports[0] and s.get("attribute") == supports[1]
+                        for s in evidence.get("supports", [])
+                    ):
+                        continue
+                out.append(copy.deepcopy(evidence))
+            return out
 
     def search_passages(self, document_ids: list[str], query: str, limit: int = 8) -> list[dict[str, Any]]:
         if not document_ids:
@@ -394,7 +400,8 @@ class BuildCycleStoreAdapter:
         docs = [self.get_document(doc_id) for doc_id in document_ids]
         if all(not d.content for d in docs):
             from backend.app.retrieval.service import search_passages as dev1_search_passages
-            res = dev1_search_passages(self.conn, document_ids=document_ids, query=query, limit=limit)
+            with self._db_lock:
+                res = dev1_search_passages(self.conn, document_ids=document_ids, query=query, limit=limit)
             passages = res.get("passages", [])
             for ev in passages:
                 self._evidence[ev["evidence_id"]] = ev
@@ -404,7 +411,8 @@ class BuildCycleStoreAdapter:
             document_id = document.document_id
             if not document.content:
                 from backend.app.retrieval.service import search_passages as dev1_search_passages
-                res = dev1_search_passages(self.conn, document_ids=[document_id], query=query, limit=limit)
+                with self._db_lock:
+                    res = dev1_search_passages(self.conn, document_ids=[document_id], query=query, limit=limit)
                 for ev in res.get("passages", []):
                     self._evidence[ev["evidence_id"]] = ev
                     matches.append((0, document_id, ev))
@@ -436,7 +444,8 @@ class BuildCycleStoreAdapter:
             raise StoreValidationError("location is required")
         if not doc.content:
             from backend.app.retrieval.service import read_document_region as dev1_read_region
-            ev = dev1_read_region(self.conn, document_id=document_id, location=location, document_version=doc.version)["evidence"]
+            with self._db_lock:
+                ev = dev1_read_region(self.conn, document_id=document_id, location=location, document_version=doc.version)["evidence"]
             self._evidence[ev["evidence_id"]] = ev
             return ev
         return self.register_evidence(document_id, location)
@@ -459,7 +468,8 @@ class BuildCycleStoreAdapter:
 
         # Also persist to SQLite via BuildCycleStore services
         from backend.app.store.repositories.entity_repo import save_entity
-        save_entity(self.conn, entity_type, payload, caller="adapter", validate=False)
+        with self._db_lock:
+            save_entity(self.conn, entity_type, payload, caller="adapter", validate=False)
 
         return copy.deepcopy(payload)
 
@@ -478,7 +488,8 @@ class BuildCycleStoreAdapter:
         from backend.app.retrieval.service import get_record as dev1_get_record
         from backend.app.store.errors import BuildCycleError
         try:
-            result = dev1_get_record(self.conn, entity_type=entity_type, entity_id=entity_id, version=version)
+            with self._db_lock:
+                result = dev1_get_record(self.conn, entity_type=entity_type, entity_id=entity_id, version=version)
             return result
         except BuildCycleError as exc:
             if exc.error_code.value == "UNKNOWN_ENTITY":
@@ -537,7 +548,8 @@ class BuildCycleStoreAdapter:
     # Append-only run log
     # ------------------------------------------------------------------
     def append_agent_run(self, record: dict[str, Any]) -> None:
-        self.agent_runs.append(copy.deepcopy(record))
+        with self._db_lock:
+            self.agent_runs.append(copy.deepcopy(record))
         # Translate Dev 2 wrapper parameters to Dev 1 save_agent_run parameters
         def _ts(val: Any) -> str:
             if isinstance(val, (int, float)):
@@ -583,7 +595,8 @@ class BuildCycleStoreAdapter:
             raise StoreValidationError("handoff_id is required")
         self.handoffs[handoff_id] = copy.deepcopy(handoff)
         from backend.app.handoffs.service import create_handoff
-        create_handoff(self.conn, **handoff)
+        with self._db_lock:
+            create_handoff(self.conn, **handoff)
         return copy.deepcopy(handoff)
 
     def save_computation(self, computation: dict[str, Any]) -> None:
@@ -592,7 +605,8 @@ class BuildCycleStoreAdapter:
             raise StoreValidationError("computation_id is required")
         self.computations[str(computation_id)] = copy.deepcopy(computation)
         from backend.app.audit.service import save_computation
-        save_computation(self.conn, computation=computation, mode="DETERMINISTIC")
+        with self._db_lock:
+            save_computation(self.conn, computation=computation, mode="DETERMINISTIC")
 
 
 def _location_key(location: dict[str, Any]) -> str:
