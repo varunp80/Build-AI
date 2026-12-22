@@ -126,3 +126,12 @@ test('Login.jsx awaits login before navigating and guards against duplicate subm
   assert.match(loginSource, /if \(submitting\) return;/);
   assert.match(loginSource, /res\?\.ok/);
 });
+
+test('App.jsx ProtectedRoute renders Outlet for nested React Router layout routes', () => {
+  const appSource = fs.readFileSync(
+    path.resolve('frontend/src/App.jsx'),
+    'utf8',
+  );
+  assert.match(appSource, /import\s*\{[^}]*\bOutlet\b[^}]*\}\s*from\s*['"]react-router-dom['"]/);
+  assert.match(appSource, /<Outlet\s*\/>/);
+});

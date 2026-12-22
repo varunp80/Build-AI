@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Link, Navigate, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { ArrowLeft, Compass } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import AppLayout from './components/AppLayout';
@@ -61,7 +61,7 @@ function ProtectedRoute({ children }) {
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
-  return <>{children}</>;
+  return children ? <>{children}</> : <Outlet />;
 }
 
 export default function App() {
