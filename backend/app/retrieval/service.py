@@ -299,20 +299,41 @@ def search_passages(
             tool="search_passages",
         )
 
-    fts_expr = _build_fts_query(query)
-    rows = conn.execute(
-        f"""
-        SELECT p.document_id, p.document_version, p.location_json, bm25(passages_fts) AS rank
-        FROM passages_fts
-        JOIN passages p ON p.passage_id = passages_fts.rowid
-        JOIN documents d ON d.document_id = p.document_id AND d.document_version = p.document_version
-        WHERE passages_fts MATCH ?
-          AND p.document_id IN ({placeholders})
-        ORDER BY rank ASC, p.passage_id ASC
-        LIMIT ?
-        """,
-        (fts_expr, *document_ids, limit),
-    ).fetchall()
+    from app.database.connection import _is_pg_adapter
+
+    if _is_pg_adapter(conn):
+        like_pattern = f"%{query.strip()}%"
+        rows = conn.execute(
+            f"""
+            SELECT p.document_id, p.document_version, p.location_json,
+                   ts_rank(to_tsvector('english', p.text), plainto_tsquery('english', ?)) AS rank
+            FROM passages p
+            JOIN documents d ON d.document_id = p.document_id AND d.document_version = p.document_version
+            WHERE p.document_id IN ({placeholders})
+              AND (
+                to_tsvector('english', p.text) @@ plainto_tsquery('english', ?)
+                OR p.text ILIKE ?
+              )
+            ORDER BY rank DESC, p.passage_id ASC
+            LIMIT ?
+            """,
+            (query, *document_ids, query, like_pattern, limit),
+        ).fetchall()
+    else:
+        fts_expr = _build_fts_query(query)
+        rows = conn.execute(
+            f"""
+            SELECT p.document_id, p.document_version, p.location_json, bm25(passages_fts) AS rank
+            FROM passages_fts
+            JOIN passages p ON p.passage_id = passages_fts.rowid
+            JOIN documents d ON d.document_id = p.document_id AND d.document_version = p.document_version
+            WHERE passages_fts MATCH ?
+              AND p.document_id IN ({placeholders})
+            ORDER BY rank ASC, p.passage_id ASC
+            LIMIT ?
+            """,
+            (fts_expr, *document_ids, limit),
+        ).fetchall()
 
     passages: list[dict[str, Any]] = []
     for row in rows:

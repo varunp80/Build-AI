@@ -24,6 +24,11 @@ _REPLACE_PK_COLUMNS: dict[str, tuple[str, ...]] = {
     "proposed_updates": ("update_id",),
 }
 
+_SERIAL_PK_COLUMNS: dict[str, str] = {
+    "tool_calls": "call_id",
+    "passages": "passage_id",
+}
+
 
 def is_postgres_url(target: str | Path | None) -> bool:
     """Return True when target is a PostgreSQL connection URL."""
@@ -199,18 +204,30 @@ class PostgresConnectionAdapter:
         from sqlalchemy import text
 
         translated = translate_sqlite_to_postgres(sql)
+        returning_pk = False
+        insert_match = re.match(r"^\s*INSERT\s+INTO\s+([a-zA-Z_][a-zA-Z0-9_]*)\b", translated, re.IGNORECASE)
+        if insert_match and "RETURNING" not in translated.upper() and "ON CONFLICT" not in translated.upper():
+            pk_col = _SERIAL_PK_COLUMNS.get(insert_match.group(1).lower())
+            if pk_col:
+                translated = f"{translated.rstrip(';')} RETURNING {pk_col}"
+                returning_pk = True
+
         param_dict = {f"p{idx}": val for idx, val in enumerate(params or ())}
         stmt = text(translated)
 
         with self._lock:
             if self._tx_conn is not None:
                 res = self._tx_conn.execute(stmt, param_dict)
-                return self._wrap_result(res)
+                return self._wrap_result(res, returning_pk=returning_pk)
             with self.engine.begin() as conn:
                 res = conn.execute(stmt, param_dict)
-                return self._wrap_result(res)
+                return self._wrap_result(res, returning_pk=returning_pk)
 
-    def _wrap_result(self, res: Any) -> PostgresCursorAdapter:
+    def _wrap_result(self, res: Any, *, returning_pk: bool = False) -> PostgresCursorAdapter:
+        if returning_pk and res.returns_rows:
+            row = res.fetchone()
+            last_id = int(row[0]) if row and row[0] is not None else 0
+            return PostgresCursorAdapter([], rowcount=1 if row else 0, lastrowid=last_id)
         if res.returns_rows:
             keys = list(res.keys())
             rows = [PostgresRow(keys, tuple(r)) for r in res.fetchall()]

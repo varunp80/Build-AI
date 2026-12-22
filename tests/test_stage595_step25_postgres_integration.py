@@ -16,6 +16,7 @@ if _BACKEND_DIR.exists() and str(_BACKEND_DIR) not in sys.path:
 from backend.app.audit.service import record_tool_call, verify_no_agent_to_agent_calls
 from backend.app.database.connection import PostgresConnectionAdapter, redact_database_url, transaction
 from backend.app.database.migrations import init_db
+from backend.app.retrieval.service import search_passages
 from backend.app.store.services.store_service import BuildCycleStore
 from buildcycle.api.main import app
 from buildcycle.api.workspace_service import ensure_workspace_seeded
@@ -146,7 +147,7 @@ def test_postgres_workspace_seeding_and_audit_logging(pg_conn):
         ).fetchone()
         assert req is not None
 
-        record_tool_call(
+        call_id = record_tool_call(
             store.conn,
             caller="orchestrator",
             tool="search_records",
@@ -154,9 +155,18 @@ def test_postgres_workspace_seeding_and_audit_logging(pg_conn):
             status="OK",
             duration_ms=5,
         )
+        assert call_id >= 1
         assert verify_no_agent_to_agent_calls(store.conn) is True
         count_row = store.conn.execute("SELECT COUNT(*) AS cnt FROM tool_calls WHERE tool = ?", ("search_records",)).fetchone()
         assert count_row["cnt"] >= 1
+
+        passage_res = search_passages(
+            store.conn,
+            query="2500",
+            document_ids=["DOC-TX-REQ"],
+            limit=5,
+        )
+        assert len(passage_res["passages"]) >= 1
     finally:
         store.conn.close()
 

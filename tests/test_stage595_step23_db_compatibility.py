@@ -149,6 +149,32 @@ def test_postgres_connection_adapter_and_transaction_with_mock_engine():
     assert any("SAVEPOINT sp_nested_1;" in s for s in sql_log)
     assert any("RELEASE SAVEPOINT sp_nested_1;" in s for s in sql_log)
 
+    # Verify RETURNING call_id is appended for tool_calls inserts to populate lastrowid
+    class _InsertResult:
+        returns_rows = True
+        rowcount = 1
+
+        def fetchone(self):
+            return (42,)
+
+    class _InsertConn(_FakeConn):
+        def execute(self, stmt, params=None):
+            executed.append((str(stmt), dict(params or {})))
+            return _InsertResult()
+
+    class _InsertEngine(_FakeEngine):
+        def begin(self):
+            return _InsertConn()
+
+    insert_adapter = PostgresConnectionAdapter(_InsertEngine(), "postgresql://u:secret@host/db")
+    cur = insert_adapter.execute(
+        "INSERT INTO tool_calls (orchestration_run_id, caller, tool, args_hash, status, duration_ms, started_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("run-1", "orchestrator", "search_records", "abc", "OK", 1, "2026-12-22T00:00:00Z"),
+    )
+    assert cur.lastrowid == 42
+    assert any("RETURNING call_id" in s for s, _ in executed)
+
 
 def test_default_db_path_prefers_database_url_over_sqlite_path(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgres://u:p@db.example.com/nexus")
