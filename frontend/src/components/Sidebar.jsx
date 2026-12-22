@@ -78,7 +78,7 @@ function BrandMark({ compact }) {
 }
 
 export default function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }) {
-  const { user, stats, addToast, logout, backendConnected, loading, dbStatus } = useApp();
+  const { user, stats, addToast, logout, backendConnected, loading, dbStatus, mode, demoMode, modeLabel, connectionState } = useApp();
   const navigate = useNavigate();
 
   const signOut = () => {
@@ -168,18 +168,28 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobi
         </nav>
 
         {!collapsed && (
-          <div className="mx-3 mb-3 rounded-xl border border-white/10 bg-white/[0.04] p-3">
+          <div className="mx-3 mb-3 rounded-xl border border-white/10 bg-white/[0.04] p-3" data-testid="connection-status">
             <div className="flex items-center gap-2">
               <span className="relative flex h-2 w-2">
-                <span className={`absolute inline-flex h-full w-full animate-ping rounded-full ${backendConnected ? 'bg-emerald-400' : 'bg-amber-400'} opacity-60`} />
-                <span className={`relative inline-flex h-2 w-2 rounded-full ${backendConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                {mode === 'demo' ? null : (
+                  <span className={`absolute inline-flex h-full w-full animate-ping rounded-full ${backendConnected ? 'bg-emerald-400' : 'bg-red-400'} opacity-60`} />
+                )}
+                <span className={`relative inline-flex h-2 w-2 rounded-full ${demoMode ? 'bg-amber-400' : backendConnected ? 'bg-emerald-400' : loading ? 'bg-blue-400' : 'bg-red-400'}`} />
               </span>
               <p className="text-[11px] font-bold text-slate-200">
-                {dbStatus.sidebarBadge}
+                {modeLabel}
               </p>
             </div>
             <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
-              {backendConnected ? 'Live 8-agent orchestrator, evidence store & safety gates active.' : 'Waiting for FastAPI server connection.'}
+              {demoMode
+                ? 'Offline synthetic dataset. No backend calls or production actions.'
+                : connectionState === 'CONNECTING'
+                ? 'Connecting to the FastAPI backend…'
+                : connectionState === 'CONNECTED'
+                ? `${dbStatus.sidebarBadge} · live 8-agent orchestrator, evidence store & safety gates.`
+                : connectionState === 'EMPTY_DATA'
+                ? 'Backend connected, but this workspace has no records yet.'
+                : 'Backend unreachable. Switch to Demo Mode for offline synthetic data.'}
             </p>
           </div>
         )}
@@ -206,8 +216,8 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobi
               <button
                 type="button"
                 onClick={signOut}
-                aria-label="End demo session"
-                title="End demo session"
+                aria-label={demoMode ? 'End demo session' : 'Sign out'}
+                title={demoMode ? 'End demo session' : 'Sign out'}
                 className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-white/[0.06] hover:text-slate-300"
               >
                 <LogOut size={14} />

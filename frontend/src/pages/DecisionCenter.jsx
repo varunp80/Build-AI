@@ -22,7 +22,7 @@ import { formatNumber } from '../utils/format';
 import { approvalBlockReason } from '../utils/recommendationSafety';
 
 export default function DecisionCenter() {
-  const { recommendations, decideRecommendation, getEvidenceDetail, backendConnected, stats, addToast } = useApp();
+  const { recommendations, decideRecommendation, getEvidenceDetail, demoMode, workspaceReady, modeLabel, stats, addToast } = useApp();
   const navigate = useNavigate();
   const [filter, setFilter] = useState('pending');
   const [search, setSearch] = useState('');
@@ -121,8 +121,10 @@ export default function DecisionCenter() {
     <div className="fade-up">
       <PageHeader
         title="Decision Center"
-        subtitle="Review 8-agent recommendations, inspect EV-* backend evidence and enforce safety gates before human approval."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Gate-Enforced Approvals' : 'Offline'}</DemoTag>}
+        subtitle={demoMode
+          ? 'Review simulated 8-agent recommendations, inspect labelled demo evidence and enforce the same safety gates offline.'
+          : 'Review 8-agent recommendations, inspect EV-* backend evidence and enforce safety gates before human approval.'}
+        badge={<DemoTag tone={demoMode ? 'violet' : workspaceReady ? 'emerald' : 'danger'}>{demoMode ? 'Demo Mode · Simulated Approvals' : workspaceReady ? 'Gate-Enforced Approvals' : 'Offline'}</DemoTag>}
         actions={
           <>
             <button onClick={() => setAuditOpen(true)} className="btn-secondary"><History size={15} /> Decision Audit</button>
@@ -159,7 +161,9 @@ export default function DecisionCenter() {
         <div>
           <p className="text-xs font-bold text-navy">Agents recommend. People decide. Mandatory gates block unsafe approvals.</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">
-            Non-CLEARED or ungated recommendations (e.g., UNRESOLVED G1/G4 or FAIL G2/C) are rejected by FastAPI with HTTP 409 until verified evidence is stored.
+            {demoMode
+              ? 'Unsafe approvals are blocked locally with an HTTP 409-equivalent gate error. All recommendations and evidence are synthetic Demo Mode records; no production action is authorised.'
+              : 'Non-CLEARED or ungated recommendations (e.g., UNRESOLVED G1/G4 or FAIL G2/C) are rejected by FastAPI with HTTP 409 until verified evidence is stored. Positive gates require stored evidence IDs.'}
           </p>
         </div>
       </div>
@@ -226,7 +230,7 @@ export default function DecisionCenter() {
           <div className="grid gap-3 sm:grid-cols-2">
             {[
               ['Evidence required', 'Every recommendation must expose supporting data and assumptions.'],
-              ['Confidence is not certainty', 'Scores are deterministic demo values, not calibrated probabilities.'],
+              ['Confidence is not certainty', 'Scores are deterministic estimates, not calibrated probabilities.'],
               ['No automatic execution', 'Purchases and transfers wait for explicit human approval.'],
               ['Auditability', 'Approved, rejected and review decisions are recorded with a note.'],
             ].map(([title, detail]) => (
@@ -239,8 +243,10 @@ export default function DecisionCenter() {
               </div>
             ))}
           </div>
-          <InfoBanner tone="info" title="FastAPI Safety Gate Policy">
-            Recommendations are backed by Dev 1 canonical evidence records and multi-agent gate findings (G1–G4 & Commercial).
+          <InfoBanner tone={demoMode ? 'warning' : 'info'} title={demoMode ? 'Simulated Safety Gate Policy' : 'FastAPI Safety Gate Policy'}>
+            {demoMode
+              ? 'Demo Mode enforces the same gate checks against synthetic evidence records labelled with a SIM-DEMO prefix. No production evidence is accessed.'
+              : 'Recommendations are backed by Dev 1 canonical evidence records and multi-agent gate findings (G1–G4 & Commercial).'}
           </InfoBanner>
         </SectionCard>
 
@@ -306,8 +312,10 @@ export default function DecisionCenter() {
               </InfoBanner>
             )}
             {decisionModal.decision === 'approved' && !decisionBlockReason && (
-              <InfoBanner tone="success" title="Approval records intent only">
-                This demo does not create a purchase order or move physical materials. Execution remains a separate operational step.
+              <InfoBanner tone={demoMode ? 'warning' : 'success'} title={demoMode ? 'Simulated approval only' : 'Approval records intent only'}>
+                {demoMode
+                  ? 'This approval stays in the offline Demo Mode dataset. No purchase order is created and no production record is modified.'
+                  : 'Approval records human intent only; it does not create a purchase order or move physical materials. Execution remains a separate operational step.'}
               </InfoBanner>
             )}
             {decisionModal.decision === 'rejected' && (
@@ -328,7 +336,7 @@ export default function DecisionCenter() {
         open={auditOpen}
         onClose={() => setAuditOpen(false)}
         title="Decision Audit"
-        subtitle="Human decisions persisted in backend workspace_recommendations"
+        subtitle={demoMode ? 'Simulated human decisions in the offline Demo Mode dataset' : 'Human decisions persisted in backend workspace_recommendations'}
         size="lg"
         footer={<button onClick={() => setAuditOpen(false)} className="btn-secondary text-xs">Close</button>}
       >
@@ -346,7 +354,7 @@ export default function DecisionCenter() {
                   <Badge tone={entry.status === 'approved' ? 'success' : entry.status === 'rejected' ? 'danger' : 'warning'}>{entry.status}</Badge>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-3 text-[10px] text-slate-400">
-                  <span>By {entry.decidedBy || 'Aarav Mehta'}</span>
+                  <span>By {entry.decidedBy || (demoMode ? 'Demo operator' : 'Workspace operator')}</span>
                   {entry.decidedAt && <span>{new Date(entry.decidedAt).toLocaleString('en-IN')}</span>}
                 </div>
                 {entry.note && <p className="mt-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[10px] text-slate-600">Note: {entry.note}</p>}
@@ -360,7 +368,7 @@ export default function DecisionCenter() {
         open={Boolean(evidenceModal)}
         onClose={() => setEvidenceModal(null)}
         title={evidenceModal ? `Evidence · ${evidenceModal.evidence_id}` : 'Evidence'}
-        subtitle="Verified record from Dev 1 canonical store"
+        subtitle={demoMode ? 'Simulated evidence record from the offline Demo Mode dataset' : 'Verified record from Dev 1 canonical store'}
         size="md"
       >
         {evidenceModal && (

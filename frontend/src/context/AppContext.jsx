@@ -1,14 +1,26 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { defaultSettings, demoUser, notifications as initialNotifications } from '../data/mockData';
+import { createDemoDataset, applyDemoAction, DEMO_DATA_ORIGIN } from '../data/demoDataset';
 import { api, API_BASE_URL, IS_LOCALHOST_API_IN_PROD } from '../services/api';
 import { normalizeActivities, normalizeEvidenceDetail } from '../utils/adapters';
 import { extractDbMetadata, formatDbStatus } from '../utils/dbStatus';
 import { agentCompleteness } from '../utils/agentStatus';
 
 const PREFS_KEY = 'buildcycle.ui.prefs.v1';
+const MODE_KEY = 'buildcycle.mode.v1';
+const SESSION_TOKEN_KEY = 'buildcycle.sessionToken';
 const DEMO_AUTH_MODE = 'demo-local';
+const LIVE_AUTH_MODE = 'backend-session';
 
 const AppContext = createContext(null);
+
+function loadMode() {
+  try {
+    return localStorage.getItem(MODE_KEY) === 'demo' ? 'demo' : 'live';
+  } catch {
+    return 'live';
+  }
+}
 
 function loadPrefs() {
   try {
@@ -38,8 +50,32 @@ function loadPrefs() {
   }
 }
 
+const EMPTY_WORKSPACE = {
+  projects: [],
+  inventory: [],
+  recommendations: [],
+  availableRecovery: [],
+  requiredRecovery: [],
+  recoveryMatches: [],
+  recoveryTransfers: [],
+  suppliers: [],
+  equipmentQuotations: [],
+  wasteRecords: [],
+  wasteIntelligence: null,
+  projectRisk: null,
+  constructionMemory: null,
+  activities: [],
+  agents: [],
+  agentRuns: [],
+  agentRunDetails: [],
+  latestWorkflowResult: null,
+  reports: null,
+};
+
 export function AppProvider({ children }) {
   const prefs = useMemo(() => loadPrefs(), []);
+  const [mode, setMode] = useState(loadMode);
+  const demoMode = mode === 'demo';
 
   const [projects, setProjects] = useState([]);
   const [inventory, setInventory] = useState([]);
@@ -57,22 +93,42 @@ export function AppProvider({ children }) {
   const [activities, setActivities] = useState([]);
   const [agents, setAgents] = useState([]);
   const [agentRuns, setAgentRuns] = useState([]);
+  const [agentRunDetails, setAgentRunDetails] = useState([]);
   const [latestWorkflowResult, setLatestWorkflowResult] = useState(null);
+  const [reports, setReports] = useState(null);
   const [dbPath, setDbPath] = useState('');
   const [dbBackend, setDbBackend] = useState('');
   const [dbName, setDbName] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [backendConnected, setBackendConnected] = useState(false);
+  const [connectionState, setConnectionState] = useState('CONNECTING');
   const [apiError, setApiError] = useState(null);
+  const [settingsOrigin, setSettingsOrigin] = useState('LOCAL');
+  const [settingsPersisted, setSettingsPersisted] = useState(false);
 
   const [notifications, setNotifications] = useState(prefs?.notifications || initialNotifications);
   const [settings, setSettings] = useState(prefs?.settings || defaultSettings);
   const [userState, setUserState] = useState(prefs?.user || demoUser);
   const [selectedProjectId, setSelectedProjectId] = useState(prefs?.selectedProjectId || 'prj-beta');
   const [toasts, setToasts] = useState([]);
-  const [token, setToken] = useState(localStorage.getItem('buildcycle.token') || null);
-  const [isAuthenticated, setIsAuthenticated] = useState(Boolean(localStorage.getItem('buildcycle.token')));
+  const [token, setToken] = useState(() => {
+    try { return localStorage.getItem(SESSION_TOKEN_KEY) || null; } catch { return null; }
+  });
+  const [isAuthenticated, setIsAuthenticated] = useState(() => {
+    try { return Boolean(localStorage.getItem(SESSION_TOKEN_KEY) || localStorage.getItem('buildcycle.demoSession')); } catch { return false; }
+  });
+
+  const demoStateRef = useRef(null);
+  const actionSeqRef = useRef(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MODE_KEY, mode);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [mode]);
 
   useEffect(() => {
     try {
@@ -109,6 +165,32 @@ export function AppProvider({ children }) {
     ]);
   }, []);
 
+  const clearWorkspace = useCallback(() => {
+    setProjects(EMPTY_WORKSPACE.projects);
+    setInventory(EMPTY_WORKSPACE.inventory);
+    setRecommendations(EMPTY_WORKSPACE.recommendations);
+    setAvailableRecovery(EMPTY_WORKSPACE.availableRecovery);
+    setRequiredRecovery(EMPTY_WORKSPACE.requiredRecovery);
+    setRecoveryMatches(EMPTY_WORKSPACE.recoveryMatches);
+    setRecoveryTransfers(EMPTY_WORKSPACE.recoveryTransfers);
+    setSuppliers(EMPTY_WORKSPACE.suppliers);
+    setEquipmentQuotations(EMPTY_WORKSPACE.equipmentQuotations);
+    setWasteRecords(EMPTY_WORKSPACE.wasteRecords);
+    setWasteIntelligence(null);
+    setProjectRisk(null);
+    setConstructionMemory(null);
+    setActivities(EMPTY_WORKSPACE.activities);
+    setAgents(EMPTY_WORKSPACE.agents);
+    setAgentRuns(EMPTY_WORKSPACE.agentRuns);
+    setAgentRunDetails(EMPTY_WORKSPACE.agentRunDetails);
+    setLatestWorkflowResult(null);
+    setReports(null);
+    setDbBackend('');
+    setDbName('');
+    setDbPath('');
+    setApiError(null);
+  }, []);
+
   const hydrateFromBootstrap = useCallback((data) => {
     setProjects(data.projects || []);
     setInventory(data.materials || []);
@@ -121,6 +203,7 @@ export function AppProvider({ children }) {
     setActivities(normalizeActivities(data.activities));
     setAgents(data.agents || []);
     setAgentRuns(data.agentRuns || []);
+    setAgentRunDetails([]);
     const dbMeta = extractDbMetadata(data);
     setDbBackend(dbMeta.dbBackend);
     setDbName(dbMeta.dbName);
@@ -133,8 +216,80 @@ export function AppProvider({ children }) {
     });
   }, []);
 
+  const hydrateDemoState = useCallback((ds) => {
+    setProjects(ds.projects || []);
+    setInventory(ds.inventory || []);
+    setRecommendations(ds.recommendations || []);
+    setAvailableRecovery(ds.availableRecovery || []);
+    setRequiredRecovery(ds.requiredRecovery || []);
+    setRecoveryMatches(ds.recoveryMatches || []);
+    setRecoveryTransfers(ds.recoveryTransfers || []);
+    setSuppliers(ds.suppliers || []);
+    setEquipmentQuotations(ds.equipmentQuotations || []);
+    setWasteRecords(ds.wasteRecords || []);
+    setWasteIntelligence(ds.wasteIntelligence || null);
+    setProjectRisk(ds.projectRisk || null);
+    setConstructionMemory(ds.constructionMemory || null);
+    setActivities(ds.activities || []);
+    setAgents(ds.agents || []);
+    setAgentRuns(ds.agentRuns || []);
+    setAgentRunDetails(ds.agentRunDetails || []);
+    setLatestWorkflowResult(ds.latestWorkflowResult || null);
+    setReports(ds.reports || null);
+    setDbBackend(ds.dbBackend || '');
+    setDbName(ds.dbName || '');
+    setDbPath(ds.dbPath || '');
+    setSettings(ds.settings || defaultSettings);
+    setSettingsOrigin('DEMO_SYNTHETIC');
+    setSettingsPersisted(false);
+    setSelectedProjectId(ds.selectedProjectId || ds.projects?.[0]?.id || '');
+  }, []);
+
+  const loadDemoWorkspace = useCallback(({ announce = false } = {}) => {
+    const ds = createDemoDataset();
+    demoStateRef.current = ds;
+    clearWorkspace();
+    hydrateDemoState(ds);
+    setBackendConnected(false);
+    setConnectionState('DEMO');
+    setApiError(null);
+    setLoading(false);
+    if (announce) {
+      addToast('info', 'Demo Mode active', 'Offline synthetic dataset restored. No backend requests will be made.');
+    }
+    return ds;
+  }, [addToast, clearWorkspace, hydrateDemoState]);
+
+  const runDemoAction = useCallback((action, payload = {}, options = {}) => {
+    const current = demoStateRef.current || createDemoDataset();
+    const outcome = applyDemoAction(current, action, payload);
+    if (outcome.error) {
+      const err = new Error(outcome.error.message);
+      err.status = outcome.error.status;
+      if (options.toastOnError !== false) {
+        addToast('error', options.errorTitle || 'Demo action blocked', outcome.error.message);
+      }
+      throw err;
+    }
+    demoStateRef.current = outcome.state;
+    hydrateDemoState(outcome.state);
+    return outcome.result;
+  }, [addToast, hydrateDemoState]);
+
   const refreshWorkspace = useCallback(async ({ silent = false } = {}) => {
+    if (demoMode) {
+      const current = demoStateRef.current || createDemoDataset();
+      const outcome = applyDemoAction(current, 'refreshRecoveryMatches');
+      demoStateRef.current = outcome.state;
+      hydrateDemoState(outcome.state);
+      setBackendConnected(false);
+      setConnectionState('DEMO');
+      setApiError(null);
+      setLoading(false);
+      return outcome.state;
+    }
     if (!silent) setLoading(true);
+    setConnectionState('CONNECTING');
     try {
       const [bootRes, wasteRes, supRes] = await Promise.all([
         api.workspace.bootstrap(),
@@ -150,8 +305,6 @@ export function AppProvider({ children }) {
       const bootstrapData = bootRes.data || {};
       let dbMeta = extractDbMetadata(bootstrapData);
       if (!dbMeta.dbBackend) {
-        // Older bootstrap responses may omit database metadata; fall back to
-        // the health endpoint which reports safe db_backend / db_name values.
         const healthRes = await api.health().catch((err) => {
           console.error('[Nexus Cycle] Failed to load backend health:', err);
           return null;
@@ -168,8 +321,22 @@ export function AppProvider({ children }) {
       setProjectRisk(null);
       setConstructionMemory(null);
       setEquipmentQuotations(supRes.data?.equipmentQuotations || []);
+      const hasRecords = (mergedData.projects || []).length > 0
+        || (mergedData.materials || []).length > 0
+        || (mergedData.recommendations || []).length > 0;
       setBackendConnected(true);
+      setConnectionState(hasRecords ? 'CONNECTED' : 'EMPTY_DATA');
       setApiError(null);
+      api.reports.get()
+        .then((res) => setReports(res.data))
+        .catch((err) => { console.error('[Nexus Cycle] Failed to load reports:', err); setReports(null); });
+      api.settings.get()
+        .then((res) => {
+          if (res.data?.settings) setSettings((prev) => ({ ...prev, ...res.data.settings }));
+          setSettingsOrigin('LIVE_BACKEND');
+          setSettingsPersisted(Boolean(res.data?.persisted));
+        })
+        .catch((err) => { console.error('[Nexus Cycle] Failed to load settings:', err); });
       return mergedData;
     } catch (err) {
       const configHint = IS_LOCALHOST_API_IN_PROD
@@ -177,9 +344,11 @@ export function AppProvider({ children }) {
         : err.message || 'Unable to reach Nexus Cycle FastAPI backend';
       console.error('[Nexus Cycle] Workspace bootstrap failed:', configHint, err);
       setBackendConnected(false);
+      setConnectionState('DISCONNECTED');
       setDbBackend('');
       setDbName('');
       setDbPath('');
+      setReports(null);
       setApiError(configHint);
       if (!silent) {
         addToast('error', 'Backend connection failed', configHint);
@@ -188,15 +357,41 @@ export function AppProvider({ children }) {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [addToast, hydrateFromBootstrap]);
+  }, [addToast, demoMode, hydrateFromBootstrap, hydrateDemoState]);
 
   useEffect(() => {
-    refreshWorkspace().catch((err) => {
-      console.error('[Nexus Cycle] Initial workspace connection failed:', err?.message || err);
-    });
-  }, [refreshWorkspace]);
+    if (demoMode) {
+      loadDemoWorkspace();
+    } else {
+      refreshWorkspace().catch((err) => {
+        console.error('[Nexus Cycle] Initial workspace connection failed:', err?.message || err);
+      });
+    }
+  }, [demoMode, loadDemoWorkspace, refreshWorkspace]);
+
+  const switchMode = useCallback((nextMode) => {
+    const target = nextMode === 'demo' ? 'demo' : 'live';
+    if (target === mode) return;
+    // Clear all workspace state before switching so demo and live records never mix.
+    demoStateRef.current = null;
+    clearWorkspace();
+    setMode(target);
+    if (target === 'demo') {
+      loadDemoWorkspace({ announce: true });
+    } else {
+      setConnectionState('CONNECTING');
+      setLoading(true);
+      refreshWorkspace().catch(() => {});
+    }
+  }, [clearWorkspace, loadDemoWorkspace, mode, refreshWorkspace]);
 
   const createProject = useCallback(async (payload) => {
+    if (demoMode) {
+      const res = await runDemoAction('createProject', payload);
+      setSelectedProjectId(res.project.id);
+      addToast('success', 'Simulated project created', `${res.project.name} (${res.project.code}) added to Demo Mode dataset.`);
+      return res.project;
+    }
     try {
       const res = await api.projects.create(payload);
       const project = res.data.project;
@@ -208,9 +403,14 @@ export function AppProvider({ children }) {
       addToast('error', 'Failed to create project', err.message);
       throw err;
     }
-  }, [addToast, refreshWorkspace]);
+  }, [addToast, demoMode, refreshWorkspace, runDemoAction]);
 
   const updateProject = useCallback(async (id, updates) => {
+    if (demoMode) {
+      const res = await runDemoAction('updateProject', { id, updates });
+      addToast('success', 'Simulated project updated', `${res.project.name} changed in Demo Mode dataset.`);
+      return res.project;
+    }
     try {
       const res = await api.projects.update(id, updates);
       await refreshWorkspace({ silent: true });
@@ -220,9 +420,14 @@ export function AppProvider({ children }) {
       addToast('error', 'Failed to update project', err.message);
       throw err;
     }
-  }, [addToast, refreshWorkspace]);
+  }, [addToast, demoMode, refreshWorkspace, runDemoAction]);
 
   const recordProjectLeftover = useCallback(async (projectId, payload) => {
+    if (demoMode) {
+      const res = await runDemoAction('recordProjectLeftover', { projectId, payload });
+      addToast('success', 'Simulated leftover recorded', `${res.lotIds.length} demo lot(s) added to recovery pool.`);
+      return res;
+    }
     try {
       const res = await api.projects.recordLeftover(projectId, payload);
       await refreshWorkspace({ silent: true });
@@ -236,11 +441,10 @@ export function AppProvider({ children }) {
       addToast('error', 'Failed to record leftover', err.message);
       throw err;
     }
-  }, [addToast, refreshWorkspace]);
+  }, [addToast, demoMode, refreshWorkspace, runDemoAction]);
 
   const recordProjectMaterial = useCallback(async (projectId, material) => {
-    const res = await api.materials.create({
-      projectId,
+    const normalized = {
       name: material.name,
       unit: material.unit || 'bags',
       grade: material.grade || 'Standard',
@@ -252,30 +456,42 @@ export function AppProvider({ children }) {
       consumed: Number(material.consumed) || 0,
       leftover: Number(material.leftover) || 0,
       rate: Number(material.rate) || 0,
-    });
+    };
+    if (demoMode) {
+      const res = await runDemoAction('recordProjectMaterial', { projectId, material: normalized });
+      addToast('success', 'Simulated material linked', `${res.material.name} added to project in Demo Mode.`);
+      return res.material;
+    }
+    const res = await api.materials.create({ projectId, ...normalized });
     await refreshWorkspace({ silent: true });
     return res.data.material;
-  }, [refreshWorkspace]);
+  }, [demoMode, refreshWorkspace, runDemoAction, addToast]);
 
   const addInventoryMaterial = useCallback(async (material) => {
+    const normalized = {
+      projectId: material.projectId || selectedProjectId || null,
+      name: material.name,
+      category: material.category || 'General',
+      unit: material.unit || 'bags',
+      grade: material.grade || 'Standard',
+      supplier: material.supplier || 'Direct Purchase',
+      location: material.location || 'Central Store',
+      purchased: Number(material.purchased ?? material.available ?? 0),
+      available: Number(material.available) || 0,
+      reserved: Number(material.reserved) || 0,
+      incoming: Number(material.incoming) || 0,
+      consumed: Number(material.consumed) || 0,
+      leftover: Number(material.leftover) || 0,
+      required: Number(material.required) || 0,
+      rate: Number(material.rate) || 0,
+    };
+    if (demoMode) {
+      const res = await runDemoAction('addInventoryMaterial', { material: normalized });
+      addToast('success', 'Simulated material added', `${res.material.name} added to Demo Mode inventory.`);
+      return res.material;
+    }
     try {
-      const res = await api.materials.create({
-        projectId: material.projectId || selectedProjectId || null,
-        name: material.name,
-        category: material.category || 'General',
-        unit: material.unit || 'bags',
-        grade: material.grade || 'Standard',
-        supplier: material.supplier || 'Direct Purchase',
-        location: material.location || 'Central Store',
-        purchased: Number(material.purchased ?? material.available ?? 0),
-        available: Number(material.available) || 0,
-        reserved: Number(material.reserved) || 0,
-        incoming: Number(material.incoming) || 0,
-        consumed: Number(material.consumed) || 0,
-        leftover: Number(material.leftover) || 0,
-        required: Number(material.required) || 0,
-        rate: Number(material.rate) || 0,
-      });
+      const res = await api.materials.create(normalized);
       await refreshWorkspace({ silent: true });
       addToast('success', 'Material added', `${res.data.material.name} persisted in backend.`);
       return res.data.material;
@@ -283,9 +499,16 @@ export function AppProvider({ children }) {
       addToast('error', 'Failed to add material', err.message);
       throw err;
     }
-  }, [addToast, refreshWorkspace, selectedProjectId]);
+  }, [addToast, demoMode, refreshWorkspace, runDemoAction, selectedProjectId]);
 
   const updateInventory = useCallback(async (id, updates, options = {}) => {
+    if (demoMode) {
+      const res = await runDemoAction('updateInventory', { id, updates });
+      if (!options.silent) {
+        addToast('success', 'Simulated inventory update', `${res.material.name} adjusted in Demo Mode.`);
+      }
+      return res.material;
+    }
     try {
       const res = await api.materials.updateInventory(id, updates);
       await refreshWorkspace({ silent: true });
@@ -297,14 +520,20 @@ export function AppProvider({ children }) {
       addToast('error', 'Inventory update failed', err.message);
       throw err;
     }
-  }, [addToast, refreshWorkspace]);
+  }, [addToast, demoMode, refreshWorkspace, runDemoAction]);
 
   const calculateMaterials = useCallback(async (payload) => {
+    if (demoMode) return runDemoAction('calculateMaterials', payload, { toastOnError: false });
     const res = await api.materials.calculate(payload);
     return res.data;
-  }, []);
+  }, [demoMode, runDemoAction]);
 
   const verifyRecoveryItem = useCallback(async (itemId, payload) => {
+    if (demoMode) {
+      const res = await runDemoAction('verifyRecoveryItem', { itemId, payload });
+      addToast('success', 'Simulated verification stored', `Demo T1/T2 records for ${res.item.material}.`);
+      return res;
+    }
     try {
       const res = await api.recovery.verifyItem(itemId, payload);
       await refreshWorkspace({ silent: true });
@@ -318,9 +547,22 @@ export function AppProvider({ children }) {
       addToast('error', 'Verification failed', err.message);
       throw err;
     }
-  }, [addToast, refreshWorkspace]);
+  }, [addToast, demoMode, refreshWorkspace, runDemoAction]);
 
   const decideRecoveryMatch = useCallback(async (match, decision, notify = true) => {
+    if (demoMode) {
+      const res = await runDemoAction('decideRecoveryMatch', { matchId: match.id, match, decision });
+      if (notify) {
+        addToast(
+          decision === 'approved' ? 'success' : 'info',
+          decision === 'approved' ? 'Simulated transfer approved' : 'Simulated match rejected',
+          decision === 'approved'
+            ? `${match.quantity} ${match.unit} ${match.material} transfer recorded in Demo Mode (${res.transferId}).`
+            : 'Demo match marked rejected.',
+        );
+      }
+      return res;
+    }
     try {
       const res = await api.recovery.decideMatch(match.id, {
         decision,
@@ -345,14 +587,20 @@ export function AppProvider({ children }) {
       }
       throw err;
     }
-  }, [addToast, refreshWorkspace]);
+  }, [addToast, demoMode, refreshWorkspace, runDemoAction]);
 
   const compareSuppliers = useCallback(async (payload) => {
+    if (demoMode) return runDemoAction('compareSuppliers', payload, { toastOnError: false });
     const res = await api.suppliers.compare(payload);
     return res.data;
-  }, []);
+  }, [demoMode, runDemoAction]);
 
   const addRecommendation = useCallback(async (recommendation) => {
+    if (demoMode) {
+      const res = await runDemoAction('addRecommendation', { recommendation });
+      addToast('success', 'Simulated approval requested', `${res.recommendation.title} added to Demo Decision Center.`);
+      return res.recommendation;
+    }
     try {
       const res = await api.recommendations.create(recommendation);
       await refreshWorkspace({ silent: true });
@@ -362,9 +610,18 @@ export function AppProvider({ children }) {
       addToast('error', 'Failed to create recommendation', err.message);
       throw err;
     }
-  }, [addToast, refreshWorkspace]);
+  }, [addToast, demoMode, refreshWorkspace, runDemoAction]);
 
   const decideRecommendation = useCallback(async (id, decision, note = '') => {
+    if (demoMode) {
+      const res = await runDemoAction('decideRecommendation', { id, decision, note });
+      addToast(
+        decision === 'approved' ? 'success' : 'info',
+        `Demo recommendation ${decision}`,
+        res.recommendation.title,
+      );
+      return res.recommendation;
+    }
     try {
       const res = await api.recommendations.decide(id, { decision, note });
       await refreshWorkspace({ silent: true });
@@ -382,12 +639,22 @@ export function AppProvider({ children }) {
       }
       throw err;
     }
-  }, [addToast, refreshWorkspace]);
+  }, [addToast, demoMode, refreshWorkspace, runDemoAction]);
 
   const runAgentWorkflow = useCallback(async (payload = {}) => {
+    if (demoMode) {
+      const result = await runDemoAction('runAgentWorkflow', payload);
+      addToast(
+        'info',
+        'Simulated 8-agent workflow completed',
+        'Offline Demo Mode dataset — no production action is authorised.',
+      );
+      return result;
+    }
     try {
       const res = await api.workflows.run(payload);
       setLatestWorkflowResult(res.data);
+      setAgentRunDetails(res.data.agentRunDetails || []);
       await refreshWorkspace({ silent: true });
       const rec = res.data.recommendation;
       const tier = rec?.option_assessments?.[0]?.tier || 'UNVERIFIED';
@@ -405,30 +672,49 @@ export function AppProvider({ children }) {
       addToast('error', 'Orchestrator run failed', err.message);
       throw err;
     }
-  }, [addToast, refreshWorkspace]);
+  }, [addToast, demoMode, refreshWorkspace, runDemoAction]);
 
   const getEvidenceDetail = useCallback(async (evidenceId) => {
+    if (demoMode) {
+      return {
+        evidence_id: evidenceId,
+        evidence_tier: 'SYNTHETIC_DEMO',
+        document_id: 'DEMO-DOCUMENT',
+        excerpt: 'Simulated evidence record from the offline Demo Mode dataset. No production evidence was accessed.',
+        simulated: true,
+      };
+    }
     const res = await api.evidence.get(evidenceId);
     return normalizeEvidenceDetail(res.data, evidenceId);
-  }, []);
+  }, [demoMode]);
 
   const getDocumentMeta = useCallback(async (documentId) => {
+    if (demoMode) {
+      return { document_id: documentId, simulated: true, note: 'Simulated Demo Mode document metadata' };
+    }
     const res = await api.documents.get(documentId);
     return res.data.document;
-  }, []);
+  }, [demoMode]);
 
   const getHistoricalAnalysis = useCallback(async (payload) => {
+    if (demoMode) return runDemoAction('getHistoricalAnalysis', payload, { toastOnError: false });
     const res = await api.historical.analyse(payload);
     return res.data;
-  }, []);
+  }, [demoMode, runDemoAction]);
 
-  const getWasteAnalysis = useCallback(async () => {
-    const res = await api.waste.analyse();
+  const getWasteAnalysis = useCallback(async (payload) => {
+    if (demoMode) return runDemoAction('getWasteAnalysis', payload, { toastOnError: false });
+    const res = await api.waste.analyse(payload);
     setWasteRecords(res.data.records || []);
     return res.data;
-  }, []);
+  }, [demoMode, runDemoAction]);
 
   const getWasteIntelligence = useCallback(async (projectIds) => {
+    if (demoMode) {
+      const res = await runDemoAction('getWasteIntelligence', { projectIds }, { toastOnError: false });
+      setWasteIntelligence(res);
+      return res;
+    }
     const res = await api.waste.intelligence({ projectIds });
     const payload = res.data?.payload || {};
     const records = (payload.waste_records || []).map((r) => ({
@@ -450,19 +736,36 @@ export function AppProvider({ children }) {
     setWasteRecords(records);
     setWasteIntelligence(res.data);
     return res.data;
-  }, []);
+  }, [demoMode, runDemoAction]);
 
   const getProjectRisk = useCallback(async (projectIds, equipmentIds = []) => {
+    if (demoMode) {
+      const res = await runDemoAction('getProjectRisk', { projectIds, equipmentIds }, { toastOnError: false });
+      setProjectRisk(res);
+      return res;
+    }
     const res = await api.risk.assess({ projectIds, equipmentIds });
     setProjectRisk(res.data);
     return res.data;
-  }, []);
+  }, [demoMode, runDemoAction]);
 
   const getConstructionMemory = useCallback(async (projectIds) => {
+    if (demoMode) {
+      const res = await runDemoAction('getConstructionMemory', { projectIds }, { toastOnError: false });
+      setConstructionMemory(res);
+      return res;
+    }
     const res = await api.construction.memory({ projectIds });
     setConstructionMemory(res.data);
     return res.data;
-  }, []);
+  }, [demoMode, runDemoAction]);
+
+  const getReports = useCallback(async () => {
+    if (demoMode) return runDemoAction('getReports', {}, { toastOnError: false });
+    const res = await api.reports.get();
+    setReports(res.data);
+    return res.data;
+  }, [demoMode, runDemoAction]);
 
   const markNotificationRead = useCallback((id) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
@@ -472,50 +775,97 @@ export function AppProvider({ children }) {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   }, []);
 
-  const updateSettings = useCallback((section, updates) => {
-    setSettings((prev) => ({
-      ...prev,
-      [section]: { ...prev[section], ...updates },
-    }));
+  const updateSettings = useCallback(async (section, updates) => {
+    const next = {
+      ...settings,
+      [section]: { ...settings[section], ...updates },
+    };
     if (section === 'profile') {
       setUserState((prev) => ({ ...prev, ...updates }));
     }
-    addToast('success', 'Settings saved', 'Workspace preferences have been updated.');
-  }, [addToast]);
+    if (demoMode) {
+      runDemoAction('saveSettings', { settings: next }, { toastOnError: false });
+      setSettings(next);
+      setSettingsOrigin('DEMO_SYNTHETIC');
+      setSettingsPersisted(false);
+      addToast('success', 'Demo settings saved', 'Preferences stored locally in the offline Demo Mode dataset.');
+      return next;
+    }
+    try {
+      const res = await api.settings.save(next);
+      setSettings(res.data.settings || next);
+      setSettingsOrigin('LIVE_BACKEND');
+      setSettingsPersisted(true);
+      addToast('success', 'Settings saved', 'Workspace preferences persisted to the live backend.');
+      return res.data.settings;
+    } catch (err) {
+      addToast('error', 'Settings save failed', err.message);
+      throw err;
+    }
+  }, [addToast, demoMode, runDemoAction, settings]);
 
-  const login = useCallback((credentials) => {
+  const login = useCallback(async (credentials) => {
     const { username, password } = credentials || {};
     if (!username || !password) {
       addToast('error', 'Login failed', 'Username and password are required.');
       return false;
     }
-    const newToken = `nc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    localStorage.setItem('buildcycle.token', newToken);
-    setToken(newToken);
-    setIsAuthenticated(true);
-    setUserState((prev) => ({ ...prev, name: username, role: 'Demo Workspace User' }));
-    addToast('success', 'Demo session started', `Welcome, ${username}. Local UI session only; no backend authentication is performed.`);
-    return true;
-  }, [addToast]);
+    if (demoMode) {
+      try {
+        localStorage.setItem('buildcycle.demoSession', '1');
+      } catch { /* ignore */ }
+      setToken(null);
+      setIsAuthenticated(true);
+      setUserState((prev) => ({ ...prev, name: username, role: 'Demo Workspace User' }));
+      addToast('success', 'Demo session started', 'Offline Demo Mode session. No backend authentication is performed.');
+      return true;
+    }
+    // Live Mode: real backend session token, completely separate from Forge BACKEND_SHARED_SECRET.
+    try {
+      const res = await api.auth.createSession({ username, password });
+      const newToken = res.data?.token;
+      if (!newToken) throw new Error('Backend did not return a session token');
+      try {
+        localStorage.setItem(SESSION_TOKEN_KEY, newToken);
+        localStorage.removeItem('buildcycle.demoSession');
+      } catch { /* ignore */ }
+      setToken(newToken);
+      setIsAuthenticated(true);
+      setUserState((prev) => ({ ...prev, name: username, role: 'Workspace Operator' }));
+      addToast('success', 'Live session started', 'Authenticated with the FastAPI backend session endpoint.');
+      return true;
+    } catch (err) {
+      addToast('error', 'Live login failed', err.message);
+      return false;
+    }
+  }, [addToast, demoMode]);
 
   const logout = useCallback(() => {
-    localStorage.removeItem('buildcycle.token');
+    try {
+      localStorage.removeItem(SESSION_TOKEN_KEY);
+      localStorage.removeItem('buildcycle.demoSession');
+    } catch { /* ignore */ }
     setToken(null);
     setIsAuthenticated(false);
     setUserState(demoUser);
-    addToast('info', 'Demo session ended', 'The local demo session token was removed from this browser.');
+    addToast('info', 'Session ended', 'The browser session credentials were removed.');
   }, [addToast]);
 
   const resetDemoData = useCallback(async () => {
+    if (demoMode) {
+      loadDemoWorkspace({ announce: true });
+      return;
+    }
     try {
       await api.workspace.resetDemo();
       setLatestWorkflowResult(null);
       await refreshWorkspace();
-      addToast('success', 'workspace baseline restored', 'Workspace records reset to clean baseline.');
+      addToast('success', 'Workspace baseline restored', 'Live workspace records reset to clean baseline.');
     } catch (err) {
-      addToast('error', 'Reset failed', err.message);
+      addToast('error', 'Reset blocked', err.message);
+      throw err;
     }
-  }, [addToast, refreshWorkspace]);
+  }, [addToast, demoMode, loadDemoWorkspace, refreshWorkspace]);
 
   const pendingRecommendations = useMemo(
     () => recommendations.filter((r) => r.status === 'pending'),
@@ -547,12 +897,34 @@ export function AppProvider({ children }) {
     };
   }, [projects, availableRecovery, recommendations, pendingRecommendations.length, notifications, inventory, agentRuns.length]);
 
+  // formatDbStatus remains the single frontend DB status source. In Demo Mode
+  // backendConnected is false so it honestly reports "Backend disconnected";
+  // the mode/connection state UI adds the synthetic dataset label separately.
   const dbStatus = useMemo(
     () => formatDbStatus({ dbBackend, dbName, dbPath, backendConnected, loading }),
     [dbBackend, dbName, dbPath, backendConnected, loading],
   );
 
+  const workspaceReady = demoMode || backendConnected;
+  const dataOrigin = demoMode ? DEMO_DATA_ORIGIN : (backendConnected ? 'LIVE_WORKSPACE_RECORDS' : 'UNAVAILABLE');
+  const modeLabel = demoMode
+    ? 'DEMO MODE · SYNTHETIC DATA'
+    : loading
+    ? 'CONNECTING…'
+    : connectionState === 'CONNECTED'
+    ? `LIVE · ${dbStatus.sidebarBadge}`
+    : connectionState === 'EMPTY_DATA'
+    ? 'LIVE · EMPTY DATA'
+    : 'LIVE · DISCONNECTED';
+
   const value = useMemo(() => ({
+    mode,
+    demoMode,
+    modeLabel,
+    connectionState,
+    workspaceReady,
+    dataOrigin,
+    switchMode,
     projects,
     inventory,
     recommendations,
@@ -570,7 +942,9 @@ export function AppProvider({ children }) {
     activities,
     agents,
     agentRuns,
+    agentRunDetails,
     latestWorkflowResult,
+    reports,
     dbPath,
     dbBackend,
     dbName,
@@ -580,10 +954,12 @@ export function AppProvider({ children }) {
     apiError,
     token,
     isAuthenticated,
-    authenticationMode: DEMO_AUTH_MODE,
+    authenticationMode: demoMode ? DEMO_AUTH_MODE : LIVE_AUTH_MODE,
     login,
     logout,
     settings,
+    settingsOrigin,
+    settingsPersisted,
     user: userState,
     selectedProjectId,
     setSelectedProjectId,
@@ -613,23 +989,26 @@ export function AppProvider({ children }) {
     getWasteIntelligence,
     getProjectRisk,
     getConstructionMemory,
+    getReports,
     markNotificationRead,
     markAllNotificationsRead,
     updateSettings,
     resetDemoData,
     pendingRecommendations,
   }), [
+    mode, demoMode, modeLabel, connectionState, workspaceReady, dataOrigin, switchMode,
     projects, inventory, recommendations, availableRecovery, requiredRecovery,
     recoveryMatches, recoveryTransfers, suppliers, equipmentQuotations, wasteRecords,
     wasteIntelligence, projectRisk, constructionMemory,
-    notifications, activities, agents, agentRuns, latestWorkflowResult, dbPath, dbBackend, dbName, dbStatus,
-    loading, backendConnected, apiError, settings, userState, selectedProjectId,
-    stats, toasts, addToast, dismissToast, addActivity, refreshWorkspace,
+    notifications, activities, agents, agentRuns, agentRunDetails, latestWorkflowResult, reports,
+    dbPath, dbBackend, dbName, dbStatus,
+    loading, backendConnected, apiError, settings, settingsOrigin, settingsPersisted,
+    userState, selectedProjectId, stats, toasts, addToast, dismissToast, addActivity, refreshWorkspace,
     createProject, updateProject, recordProjectMaterial, recordProjectLeftover,
     addInventoryMaterial, updateInventory, calculateMaterials, verifyRecoveryItem,
     decideRecoveryMatch, compareSuppliers, addRecommendation, decideRecommendation,
     runAgentWorkflow, getEvidenceDetail, getDocumentMeta, getHistoricalAnalysis,
-    getWasteAnalysis, getWasteIntelligence, getProjectRisk, getConstructionMemory,
+    getWasteAnalysis, getWasteIntelligence, getProjectRisk, getConstructionMemory, getReports,
     markNotificationRead, markAllNotificationsRead, updateSettings,
     resetDemoData, pendingRecommendations,
     token, isAuthenticated, login, logout,

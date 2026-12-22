@@ -34,7 +34,8 @@ export default function ProjectRisk() {
     projects: portfolioProjects,
     projectRisk,
     getProjectRisk,
-    backendConnected,
+    demoMode,
+    workspaceReady,
     addToast,
   } = useApp();
 
@@ -81,16 +82,24 @@ export default function ProjectRisk() {
       <PageHeader
         title="Project Risk"
         subtitle="Risk register with probability x impact scoring across schedule, cost, safety, compliance and technical categories."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'FastAPI · Project Risk Agent' : 'Offline'}</DemoTag>}
+        badge={<DemoTag tone={demoMode ? 'violet' : workspaceReady ? 'emerald' : 'danger'}>{demoMode ? 'Demo · Simulated Risk Agent' : workspaceReady ? 'FastAPI · Project Risk Agent' : 'Offline'}</DemoTag>}
         actions={
           <>
-            <button onClick={runRiskAssessment} disabled={runLoading} className="btn-primary">
+            <button onClick={runRiskAssessment} disabled={runLoading || !workspaceReady} className="btn-primary">
               {runLoading ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
               {runLoading ? 'Assessing…' : 'Run Risk Assessment'}
             </button>
           </>
         }
       />
+
+      {demoMode && (
+        <div className="mb-5">
+          <InfoBanner tone="warning" title="Demo Mode · Simulated Risk Register">
+            This assessment is computed from the offline synthetic Demo Mode dataset. No backend agent ran and no production records are modified.
+          </InfoBanner>
+        </div>
+      )}
 
       {error && (
         <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800">

@@ -17,7 +17,9 @@ export const apiClient = axios.create({
 });
 
 apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem('buildcycle.token');
+  // Only a real backend-issued session token is sent as a Bearer credential.
+  // Demo/local UI sessions never produce a Bearer header.
+  const token = localStorage.getItem('buildcycle.sessionToken');
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
@@ -50,6 +52,19 @@ apiClient.interceptors.response.use(
 
 export const api = {
   health: () => apiClient.get('/api/v1/health'),
+
+  auth: {
+    createSession: (payload) => apiClient.post('/api/v1/auth/session', payload),
+  },
+
+  reports: {
+    get: () => apiClient.get('/api/v1/reports'),
+  },
+
+  settings: {
+    get: () => apiClient.get('/api/v1/settings'),
+    save: (payload) => apiClient.put('/api/v1/settings', payload),
+  },
 
   workspace: {
     bootstrap: () => apiClient.get('/api/v1/workspace/bootstrap'),

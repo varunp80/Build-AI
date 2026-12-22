@@ -38,7 +38,8 @@ export default function ConstructionMemory() {
     projects: portfolioProjects,
     constructionMemory,
     getConstructionMemory,
-    backendConnected,
+    demoMode,
+    workspaceReady,
     addToast,
   } = useApp();
 
@@ -89,17 +90,25 @@ export default function ConstructionMemory() {
     <div className="fade-up">
       <PageHeader
         title="Construction Memory"
-        subtitle="Cross-project material reuse matches and consumption feedback from completed projects."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'FastAPI · Construction Memory Agent' : 'Offline'}</DemoTag>}
+        subtitle={demoMode ? 'Simulated cross-project material reuse matches from the offline Demo Mode dataset.' : 'Cross-project material reuse matches and consumption feedback from completed projects.'}
+        badge={<DemoTag tone={demoMode ? 'violet' : workspaceReady ? 'emerald' : 'danger'}>{demoMode ? 'Demo · Simulated Memory Agent' : workspaceReady ? 'FastAPI · Construction Memory Agent' : 'Offline'}</DemoTag>}
         actions={
           <>
-            <button onClick={runConstructionMemory} disabled={runLoading} className="btn-primary">
+            <button onClick={runConstructionMemory} disabled={runLoading || !workspaceReady} className="btn-primary">
               {runLoading ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
               {runLoading ? 'Analysing…' : 'Run Memory Analysis'}
             </button>
           </>
         }
       />
+
+      {demoMode && (
+        <div className="mb-5">
+          <InfoBanner tone="warning" title="Demo Mode · Simulated Construction Memory">
+            Reuse opportunities and savings shown below are synthetic offline records, not verified live surplus.
+          </InfoBanner>
+        </div>
+      )}
 
       {error && (
         <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800">

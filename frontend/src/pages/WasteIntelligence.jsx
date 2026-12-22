@@ -34,7 +34,8 @@ export default function WasteIntelligence() {
     recommendations,
     getWasteIntelligence,
     addRecommendation,
-    backendConnected,
+    demoMode,
+    workspaceReady,
     addToast,
   } = useApp();
   const [projectFilter, setProjectFilter] = useState('All projects');
@@ -56,7 +57,7 @@ export default function WasteIntelligence() {
           difference: diff,
           damaged: r.damaged !== undefined && r.damaged !== null ? Number(r.damaged) : null,
           hypotheses: [
-            { label: 'Estimation error', likelihood: absVar >= 8 ? 'High' : 'Medium', note: `Planned vs actual variance of ${r.variance}% observed in backend records.` },
+            { label: 'Estimation error', likelihood: absVar >= 8 ? 'High' : 'Medium', note: `Planned vs actual variance of ${r.variance}% observed in ${demoMode ? 'simulated demo' : 'backend'} records.` },
             { label: 'Incorrect inventory records', likelihood: r.leftover > 0 ? 'Medium' : 'Low', note: `${formatNumber(r.leftover || 0)} ${r.unit} recorded as site leftover.` },
           ],
         };
@@ -93,7 +94,13 @@ export default function WasteIntelligence() {
     try {
       await getWasteIntelligence(projectIds);
       setLastRun(new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
-      addToast('success', 'Waste intelligence analysis complete', 'Variance and root causes computed from live backend data via Waste Intelligence Agent.');
+      addToast(
+        'success',
+        demoMode ? 'Simulated waste intelligence complete' : 'Waste intelligence analysis complete',
+        demoMode
+          ? 'Variance and hypotheses computed from the offline synthetic Demo Mode dataset.'
+          : 'Variance and root causes computed from live backend data via Waste Intelligence Agent.',
+      );
     } catch (err) {
       addToast('error', 'Waste intelligence failed', err.message);
     } finally {
@@ -104,6 +111,7 @@ export default function WasteIntelligence() {
   const exportReport = () => {
     const rows = [
       ['Nexus Cycle AI — Waste Intelligence Report'],
+      ['Data origin', demoMode ? 'SYNTHETIC DEMO MODE DATASET' : 'LIVE WORKSPACE RECORDS'],
       ['Project filter', projectFilter],
       ['Generated', new Date().toLocaleString('en-IN')],
       [],
@@ -120,10 +128,14 @@ export default function WasteIntelligence() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'buildcycle-waste-report.csv';
+    link.download = `${demoMode ? 'demo-' : 'live-'}buildcycle-waste-report.csv`;
     link.click();
     URL.revokeObjectURL(url);
-    addToast('success', 'Report exported', 'CSV waste report downloaded.');
+    addToast(
+      'success',
+      demoMode ? 'Simulated report exported' : 'Report exported',
+      demoMode ? 'CSV waste report downloaded from the offline Demo Mode dataset.' : 'CSV waste report downloaded from live backend records.',
+    );
   };
 
   const requestReview = async (hypothesis) => {
@@ -189,12 +201,12 @@ export default function WasteIntelligence() {
     <div className="fade-up">
       <PageHeader
         title="Waste Intelligence"
-        subtitle="Investigate backend consumption variances between planned and actual quantities without treating hypotheses as facts."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Waste Engine' : 'Offline'}</DemoTag>}
+        subtitle={demoMode ? 'Investigate simulated consumption variances in the offline Demo Mode dataset without treating hypotheses as facts.' : 'Investigate backend consumption variances between planned and actual quantities without treating hypotheses as facts.'}
+        badge={<DemoTag tone={demoMode ? 'violet' : workspaceReady ? 'emerald' : 'danger'}>{demoMode ? 'Demo · Simulated Waste Engine' : workspaceReady ? 'Waste Engine' : 'Offline'}</DemoTag>}
         actions={
           <>
             <button onClick={exportReport} className="btn-secondary"><Download size={15} /> Export Report</button>
-            <button onClick={runAnalysis} disabled={analysing} className="btn-primary">
+            <button onClick={runAnalysis} disabled={analysing || !workspaceReady} className="btn-primary">
               {analysing ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
               {analysing ? 'Analysing…' : 'Run Waste Analysis'}
             </button>
@@ -226,13 +238,21 @@ export default function WasteIntelligence() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-            <ScanLine size={13} /> Last analysis: <span className="font-semibold text-slate-500">{lastRun}</span>
+            <ScanLine size={13} /> Last analysis: <span className="font-semibold text-slate-500">{demoMode ? 'Offline Demo Mode dataset' : lastRun}</span>
           </div>
         </div>
       </div>
 
+      {demoMode && (
+        <div className="mb-5">
+          <InfoBanner tone="warning" title="Demo Mode · Simulated Waste Records">
+            Variances, cost impacts and hypotheses are derived solely from synthetic offline records. No backend analysis is run.
+          </InfoBanner>
+        </div>
+      )}
+
       {analysing ? (
-        <div className="card mb-5"><LoadingState label="Reconciling backend consumption records…" description="Comparing planned, actual, leftover and unexplained quantities." /></div>
+        <div className="card mb-5"><LoadingState label={demoMode ? 'Reconciling simulated consumption records…' : 'Reconciling backend consumption records…'} description="Comparing planned, actual, leftover and unexplained quantities." /></div>
       ) : !hasRecords ? (
         <div className="card mb-5">
           <EmptyState

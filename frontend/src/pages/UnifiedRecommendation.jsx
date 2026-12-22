@@ -1,5 +1,4 @@
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -50,13 +49,12 @@ const DECISION_LABELS = {
 };
 
 export default function UnifiedRecommendation() {
-  const { latestWorkflowResult, backendConnected, addToast, runAgentWorkflow } = useApp();
-  const navigate = useNavigate();
+  const { latestWorkflowResult, demoMode, workspaceReady, modeLabel, addToast, runAgentWorkflow } = useApp();
   const [refreshing, setRefreshing] = useState(false);
 
   const rec = latestWorkflowResult?.recommendation || null;
   const agentRuns = latestWorkflowResult?.agentRuns || [];
-  const resolvedEvidence = latestWorkflowResult?.resolvedEvidence || [];
+  const agentRunDetails = latestWorkflowResult?.agentRunDetails || [];
 
   const runWorkflow = async () => {
     setRefreshing(true);
@@ -69,8 +67,8 @@ export default function UnifiedRecommendation() {
         priority: 'SCHEDULE',
       });
       const completeness = agentCompleteness(result?.recommendation);
-      if (completeness.isComplete) {
-        addToast('success', 'Unified recommendation regenerated', 'All 8 agents reported COMPLETE.');
+      if (!completeness.isComplete) {
+        addToast('warning', 'Unified recommendation incomplete', 'One or more agents were skipped or failed; review agent execution runs.');
       }
     } catch (err) {
       addToast('error', 'Workflow failed', err.message);
@@ -84,14 +82,14 @@ export default function UnifiedRecommendation() {
       <div className="fade-up">
         <PageHeader
           title="Unified Recommendation"
-          subtitle="Consolidated decision intelligence from all 8 specialist agents."
-          badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Ready' : 'Offline'}</DemoTag>}
+          subtitle={demoMode ? 'Simulated consolidated decision intelligence from all 8 specialist agents.' : 'Consolidated decision intelligence from all 8 specialist agents.'}
+          badge={<DemoTag tone={demoMode ? 'violet' : workspaceReady ? 'emerald' : 'danger'}>{demoMode ? 'Demo Mode · Simulated' : workspaceReady ? 'Ready' : 'Offline'}</DemoTag>}
           actions={
             <>
               <button
                 onClick={runWorkflow}
-                disabled={refreshing || !backendConnected}
-                className={`btn-primary ${!backendConnected ? 'opacity-50 cursor-not-allowed' : ''}`}
+                disabled={refreshing || !workspaceReady}
+                className={`btn-primary ${!workspaceReady ? 'opacity-50 cursor-not-allowed' : ''}`}
               >
                 {refreshing ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
                 {refreshing ? 'Generating…' : 'Run 8-Agent Workflow'}
@@ -107,8 +105,8 @@ export default function UnifiedRecommendation() {
             action={
               <button
                 onClick={runWorkflow}
-                disabled={!backendConnected}
-                className={`btn-secondary ${!backendConnected ? 'opacity-50 cursor-not-allowed' : ''}`}
+                disabled={!workspaceReady}
+                className={`btn-secondary ${!workspaceReady ? 'opacity-50 cursor-not-allowed' : ''}`}
               >
                 Run Workflow
               </button>
@@ -143,14 +141,14 @@ export default function UnifiedRecommendation() {
     <div className="fade-up">
       <PageHeader
         title="Unified Recommendation"
-        subtitle="Consolidated decision intelligence from all 8 specialist agents — financial, risk, technical, and memory insights."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Live' : 'Offline'}</DemoTag>}
+        subtitle={demoMode ? 'Simulated consolidated decision intelligence from the offline Demo Mode dataset — no production action is authorised.' : 'Consolidated decision intelligence from all 8 specialist agents — financial, risk, technical, and memory insights.'}
+        badge={<DemoTag tone={demoMode ? 'violet' : workspaceReady ? 'emerald' : 'danger'}>{modeLabel}</DemoTag>}
         actions={
           <>
             <button
               onClick={runWorkflow}
-              disabled={refreshing || !backendConnected}
-              className={`btn-primary ${!backendConnected ? 'opacity-50 cursor-not-allowed' : ''}`}
+              disabled={refreshing || !workspaceReady}
+              className={`btn-primary ${!workspaceReady ? 'opacity-50 cursor-not-allowed' : ''}`}
             >
               {refreshing ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
               {refreshing ? 'Regenerating…' : 'Run 8-Agent Workflow'}
@@ -158,6 +156,30 @@ export default function UnifiedRecommendation() {
           </>
         }
       />
+
+      {demoMode && (
+        <div className="mt-5">
+          <InfoBanner tone="warning" title="Demo Mode · Simulated Recommendation">
+            This unified recommendation was generated locally from the offline synthetic dataset. No backend orchestrator ran and no production action is authorised.
+          </InfoBanner>
+        </div>
+      )}
+
+      {rec.synthetic_data_notice && !demoMode && (
+        <div className="mt-5">
+          <InfoBanner tone="warning" title="Synthetic or non-cleared decision">
+            {rec.synthetic_data_notice} {decision === 'INSUFFICIENT_INFORMATION' ? 'Insufficient evidence was available for a cleared decision; human review is required.' : ''}
+          </InfoBanner>
+        </div>
+      )}
+
+      {(rec.option_assessments?.[0]?.tier === 'CONDITIONAL' || rec.option_assessments?.[0]?.tier === 'UNVERIFIED' || decision === 'INSUFFICIENT_INFORMATION') && (
+        <div className="mt-5">
+          <InfoBanner tone="warning" title="Decision not cleared for execution">
+            The evaluated tier is {rec.option_assessments?.[0]?.tier || 'UNVERIFIED'} and the decision is {decisionLabel}. Missing evidence, failed gates or conditional findings prevent automatic approval; see Required Human Approvals and Agent Contributions below.
+          </InfoBanner>
+        </div>
+      )}
 
       {/* Decision Header */}
       <div className="mt-5 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
@@ -509,17 +531,20 @@ export default function UnifiedRecommendation() {
       {/* Agent Runs */}
       <SectionCard
         title="Agent Execution Runs"
-        subtitle="Backend-recorded agent runs from this workflow."
+        subtitle={demoMode ? 'Simulated agent execution runs from this workflow.' : 'Backend-recorded agent runs from this workflow, including conditional skip reasons.'}
         bodyClassName="p-0"
       >
         <div className="p-4">
-          {agentRuns.length > 0 ? (
-            <div className="space-y-1">
-              {agentRuns.map((run, i) => (
-                <div key={i} className="flex items-center justify-between gap-3 text-xs">
-                  <span className="text-slate-600">{run.agent_id}</span>
+          {(agentRunDetails.length ? agentRunDetails : agentRuns.map((r) => ({ agentId: r.agent_id, status: r.status, reason: null }))).length > 0 ? (
+            <div className="space-y-2">
+              {(agentRunDetails.length ? agentRunDetails : agentRuns.map((r) => ({ agentId: r.agent_id, status: r.status, reason: null }))).map((run, i) => (
+                <div key={`${run.runId || run.agentId}-${i}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 px-3 py-2">
+                  <div className="min-w-0">
+                    <span className="text-xs font-semibold text-slate-700">{run.agentId || run.agent_id || 'Unknown agent'}</span>
+                    {run.reason && <p className="mt-0.5 text-[10px] text-slate-500">Skip reason: {run.reason}</p>}
+                  </div>
                   <Badge
-                    tone={run.status === 'COMPLETE' ? 'success' : run.status === 'PARTIAL' ? 'warning' : 'danger'}
+                    tone={run.status === 'COMPLETE' ? 'success' : run.status === 'SKIPPED' || run.status === 'PARTIAL' ? 'warning' : 'danger'}
                     dot
                   >
                     {run.status}

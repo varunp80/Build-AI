@@ -32,26 +32,29 @@ const materialMeta = {
 };
 
 function normalizeQuote(q, recId, qty, minTotal, minDays) {
-  const totalCost = q.total ?? Math.round((q.price || 0) * qty + (q.transportCost || 0));
-  const deliveryDays = q.leadTimeDays ?? q.deliveryDays ?? 3;
-  const priceScore = minTotal > 0 ? Math.round((minTotal / Math.max(1, totalCost)) * 100) : 90;
-  const deliveryScore = minDays > 0 ? Math.round((minDays / Math.max(1, deliveryDays)) * 100) : 90;
+  const totalCost = q.total ?? Math.round((Number(q.price) || 0) * qty + (Number(q.transportCost ?? q.transportation) || 0));
+  const deliveryDays = q.leadTimeDays ?? q.deliveryDays ?? null;
+  const priceScore = minTotal > 0 ? Math.round((minTotal / Math.max(1, totalCost)) * 100) : null;
+  const deliveryScore = minDays > 0 && deliveryDays ? Math.round((minDays / Math.max(1, deliveryDays)) * 100) : null;
   return {
     ...q,
     company: q.location || q.name,
     deliveryDays,
-    transportation: q.transportCost ?? q.transportation ?? 0,
-    goodsCost: q.goodsTotal ?? Math.round((q.price || 0) * qty),
+    transportation: q.transportCost ?? q.transportation ?? null,
+    goodsCost: q.goodsTotal ?? Math.round((Number(q.price) || 0) * qty),
     totalCost,
     costPerUnit: Math.round((totalCost / Math.max(1, qty)) * 100) / 100,
-    weightedScore: q.score ?? q.weightedScore ?? 85,
+    weightedScore: q.score ?? q.weightedScore ?? null,
     priceScore,
     deliveryScore,
-    stock: q.availableQty || qty * 4,
-    minOrder: q.minOrder || 10,
+    stock: q.availableQty ?? null,
+    minOrder: q.minOrder ?? null,
     recommended: q.id === recId,
-    availableQty: q.availableQty || qty * 4,
-    payment: q.paymentTerms || 'Net 30',
+    availableQty: q.availableQty ?? null,
+    payment: q.paymentTerms ?? null,
+    paymentTerms: q.paymentTerms ?? null,
+    rating: q.rating ?? null,
+    warranty: q.warranty ?? null,
   };
 }
 
@@ -65,6 +68,9 @@ export default function Procurement() {
     addRecommendation,
     loading,
     backendConnected,
+    demoMode,
+    workspaceReady,
+    dbStatus,
     addToast,
   } = useApp();
   const [searchParams] = useSearchParams();
@@ -76,6 +82,7 @@ export default function Procurement() {
   const [comparing, setComparing] = useState(false);
   const [comparisonVersion, setComparisonVersion] = useState(1);
   const [backendComparison, setBackendComparison] = useState(null);
+  const [comparisonError, setComparisonError] = useState(null);
   const [quoteModal, setQuoteModal] = useState(null);
   const [poOpen, setPoOpen] = useState(false);
   const [po, setPo] = useState(null);
@@ -102,17 +109,29 @@ export default function Procurement() {
 
   useEffect(() => {
     let cancelled = false;
+    if (!workspaceReady) {
+      setBackendComparison(null);
+      setComparisonError(null);
+      setComparing(false);
+      return () => { cancelled = true; };
+    }
     setComparing(true);
+    setComparisonError(null);
     compareSuppliers({ material: materialKey, quantity: effectiveQuantity })
       .then((res) => {
         if (!cancelled) setBackendComparison(res);
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!cancelled) {
+          setBackendComparison(null);
+          setComparisonError(err.message || 'Supplier comparison failed');
+        }
+      })
       .finally(() => {
         if (!cancelled) setComparing(false);
       });
     return () => { cancelled = true; };
-  }, [materialKey, effectiveQuantity, comparisonVersion, compareSuppliers]);
+  }, [materialKey, effectiveQuantity, comparisonVersion, compareSuppliers, workspaceReady]);
 
   const comparison = useMemo(() => {
     const recId = backendComparison?.recommended?.id;
@@ -138,7 +157,14 @@ export default function Procurement() {
   const requestKey = selectedSupplier
     ? `proc-${materialKey}-${effectiveQuantity}-${selectedSupplier.id}`
     : null;
-  const requested = Boolean(requestKey && recommendations.some((rec) => rec.requestKey === requestKey));
+  const requestTitle = selectedSupplier
+    ? `Approve purchase of ${formatNumber(effectiveQuantity)} ${material.unit} of ${material.label} from ${selectedSupplier.name}`
+    : null;
+  const requested = Boolean(
+    requestKey && recommendations.some(
+      (rec) => rec.requestKey === requestKey || (requestTitle && rec.title === requestTitle),
+    ),
+  );
   const topReliability = comparison.ranked.length
     ? comparison.ranked.reduce((a, b) => (a.reliability >= b.reliability ? a : b))
     : null;
@@ -155,12 +181,21 @@ export default function Procurement() {
 
   const refreshComparison = async () => {
     setComparing(true);
+    setComparisonError(null);
     try {
       const res = await compareSuppliers({ material: materialKey, quantity: effectiveQuantity });
       setBackendComparison(res);
       setComparisonVersion((v) => v + 1);
-      addToast('success', 'Supplier quotes compared', 'Ranked by FastAPI procurement optimizer & persisted.');
+      addToast(
+        'success',
+        demoMode ? 'Simulated supplier quotes compared' : 'Supplier quotes compared',
+        demoMode
+          ? 'Ranked within the offline Demo Mode synthetic dataset.'
+          : 'Ranked by the FastAPI procurement optimizer and computation recorded.',
+      );
     } catch (err) {
+      setBackendComparison(null);
+      setComparisonError(err.message || 'Supplier comparison failed');
       addToast('error', 'Comparison failed', err.message);
     } finally {
       setComparing(false);
@@ -221,27 +256,46 @@ export default function Procurement() {
       return;
     }
     const note = approvalNote.trim();
-    await addRecommendation({
-      title: `Approve purchase of ${formatNumber(effectiveQuantity)} ${material.unit} of ${material.label} from ${selectedSupplier.name}`,
-      agent: 'Procurement Optimization Agent',
-      type: 'Procurement',
-      explanation: `${material.label} procurement is proposed through ${selectedSupplier.company}. Backend optimization ranks this supplier at ${selectedSupplier.weightedScore}/100 after price, delivery time and reliability are considered.${note ? ` Approver note: ${note}` : ''}`,
-      supportingData: [
-        `Price: ${formatCurrency(selectedSupplier.price)}/${rateUnit || 'unit'}`,
-        `Delivery: ${selectedSupplier.deliveryDays} days`,
-        `Reliability: ${selectedSupplier.reliability}%`,
-        `Total estimated: ${formatCurrency(selectedSupplier.totalCost)}`,
-        ...(note ? [`Requester note: ${note}`] : []),
-      ],
-      confidence: Math.min(96, Math.round(selectedSupplier.weightedScore + 2)),
-      risk: selectedSupplier.deliveryDays > 5 ? 'Medium' : 'Low',
-      assumptions: ['Supplier stock is available at the quoted price', 'Transport estimate is valid for the site route', 'Quantity is within the project requirement'],
-      impact: `${formatCurrency(selectedSupplier.totalCost)} estimated purchase value`,
-      gates: { C_COMMERCIAL: 'PASS', G2_TECHNICAL: 'PASS' },
-    });
-    setApprovalOpen(false);
-    setPoOpen(false);
-    setApprovalNote('');
+    try {
+      // No self-certified PASS gates: commercial and technical safety gates require
+      // recorded evidence and human approval before any purchase can be cleared.
+      await addRecommendation({
+        title: requestTitle,
+        agent: demoMode ? 'Demo Procurement Optimization Agent (SIMULATED)' : 'Procurement Optimization Agent',
+        type: 'Procurement',
+        explanation: `${material.label} procurement is proposed through ${selectedSupplier.company}. ${demoMode ? 'Simulated demo' : 'Backend'} optimization ranks this supplier at ${selectedSupplier.weightedScore ?? 'n/a'}/100 after price, delivery time and reliability are considered. Commercial and technical gates remain unverified until human approval and stored evidence are provided.${note ? ` Approver note: ${note}` : ''}`,
+        supportingData: [
+          `Price: ${formatCurrency(selectedSupplier.price)}/${rateUnit || 'unit'}`,
+          `Delivery: ${selectedSupplier.deliveryDays ?? 'unknown'} days`,
+          `Reliability: ${selectedSupplier.reliability ?? 'unknown'}%`,
+          `Total estimated: ${formatCurrency(selectedSupplier.totalCost)}`,
+          ...(note ? [`Requester note: ${note}`] : []),
+        ],
+        confidence: selectedSupplier.weightedScore != null ? Math.min(96, Math.round(selectedSupplier.weightedScore + 2)) : 0,
+        risk: (selectedSupplier.deliveryDays ?? 0) > 5 ? 'Medium' : 'Low',
+        assumptions: [
+          'Supplier stock is available at the quoted price (unverified)',
+          'Transport estimate is valid for the site route (unverified)',
+          'Quantity is within the project requirement (unverified)',
+        ],
+        impact: `${formatCurrency(selectedSupplier.totalCost)} estimated purchase value`,
+        requestKey,
+        gates: {},
+        simulated: demoMode,
+      });
+      addToast(
+        'success',
+        demoMode ? 'Simulated approval requested' : 'Approval requested',
+        demoMode
+          ? 'Draft recommendation added to the offline Demo Mode Decision Center. No purchase is authorised.'
+          : 'Pending recommendation created in Decision Center. No purchase is executed without human approval.',
+      );
+      setApprovalOpen(false);
+      setPoOpen(false);
+      setApprovalNote('');
+    } catch {
+      // Error toast is raised by addRecommendation; keep the modal open for correction.
+    }
   };
 
   const columns = [
@@ -305,15 +359,21 @@ export default function Procurement() {
     <div className="fade-up">
       <PageHeader
         title="Smart Procurement"
-        subtitle="Compare supplier quotes via the FastAPI procurement optimizer and route purchase requests to the Decision Center."
-        badge={<DemoTag tone={loading ? 'violet' : backendConnected ? 'emerald' : 'danger'}>{loading ? 'Connecting…' : backendConnected ? 'Backend Procurement API' : 'Offline'}</DemoTag>}
+        subtitle={demoMode
+          ? 'Compare simulated supplier quotes in the offline Demo Mode dataset and route draft requests to the Demo Decision Center.'
+          : 'Compare supplier quotes via the FastAPI procurement optimizer and route purchase requests to the Decision Center.'}
+        badge={
+          <DemoTag tone={demoMode ? 'violet' : loading ? 'violet' : backendConnected ? 'emerald' : 'danger'}>
+            {demoMode ? 'Demo Mode · Simulated Quotes' : loading ? 'Connecting…' : backendConnected ? 'Backend Procurement API' : 'Offline'}
+          </DemoTag>
+        }
         actions={
           <>
-            <button onClick={refreshComparison} disabled={comparing} className="btn-secondary">
+            <button onClick={refreshComparison} disabled={comparing || !workspaceReady} className="btn-secondary">
               <RefreshCw size={15} className={comparing ? 'animate-spin' : ''} /> Compare Suppliers
             </button>
-            <button onClick={openPO} className="btn-secondary"><FileText size={15} /> Generate Purchase Order</button>
-            <button onClick={() => setApprovalOpen(true)} className="btn-primary"><ShieldCheck size={15} /> Request Approval</button>
+            <button onClick={openPO} disabled={!selectedSupplier} className="btn-secondary"><FileText size={15} /> Generate Purchase Order</button>
+            <button onClick={() => setApprovalOpen(true)} disabled={!selectedSupplier || requested} className="btn-primary"><ShieldCheck size={15} /> Request Approval</button>
           </>
         }
       />
@@ -344,17 +404,17 @@ export default function Procurement() {
             </div>
           </div>
           <div className="flex items-center gap-2 text-[11px] text-slate-400">
-            <Truck size={14} /> {quotes.length} supplier quotes · {equipmentQuotations.length} equipment RFQ in backend
+            <Truck size={14} /> {quotes.length} supplier quotes · {equipmentQuotations.length} equipment RFQ {demoMode ? 'in demo dataset' : 'in backend'}
           </div>
         </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
-          { label: 'Lowest Goods Price', value: comparison.cheapest ? `${formatCurrency(comparison.cheapest.price)} / ${rateUnit}` : '—', sub: comparison.cheapest?.name || 'Loading…', icon: Wallet, tone: 'bg-emerald-50 text-success' },
-          { label: 'Fastest Delivery', value: comparison.fastest?.deliveryDays !== undefined ? `${comparison.fastest.deliveryDays} days` : '—', sub: comparison.fastest?.name || 'Loading…', icon: Clock, tone: 'bg-blue-50 text-primary' },
-          { label: 'Highest Reliability', value: topReliability?.reliability !== undefined ? `${topReliability.reliability}%` : '—', sub: topReliability?.name || 'Loading…', icon: BadgeCheck, tone: 'bg-violet-50 text-violet-600' },
-          { label: 'Recommended Total', value: recommended ? formatCurrency(recommended.totalCost, true) : '—', sub: recommended ? `${recommended.name} · ${recommended.weightedScore}/100 score` : 'Loading…', icon: Sparkles, tone: 'bg-amber-50 text-warning' },
+          { label: 'Lowest Goods Price', value: comparison.cheapest ? `${formatCurrency(comparison.cheapest.price)} / ${rateUnit}` : '—', sub: comparison.cheapest?.name || (comparing ? 'Comparing…' : 'No quotes'), icon: Wallet, tone: 'bg-emerald-50 text-success' },
+          { label: 'Fastest Delivery', value: comparison.fastest?.deliveryDays != null ? `${comparison.fastest.deliveryDays} days` : '—', sub: comparison.fastest?.name || (comparing ? 'Comparing…' : 'No quotes'), icon: Clock, tone: 'bg-blue-50 text-primary' },
+          { label: 'Highest Reliability', value: topReliability?.reliability != null ? `${topReliability.reliability}%` : '—', sub: topReliability?.name || (comparing ? 'Comparing…' : 'No quotes'), icon: BadgeCheck, tone: 'bg-violet-50 text-violet-600' },
+          { label: 'Recommended Total', value: recommended ? formatCurrency(recommended.totalCost, true) : '—', sub: recommended ? `${recommended.name} · ${recommended.weightedScore ?? 'n/a'}/100 score` : (comparing ? 'Comparing…' : 'No quotes'), icon: Sparkles, tone: 'bg-amber-50 text-warning' },
         ].map((stat) => {
           const Icon = stat.icon;
           return (
@@ -383,18 +443,31 @@ export default function Procurement() {
               <Badge tone="info">Weighted model: price 45% · delivery 30% · reliability 25%</Badge>
             </div>
             {comparing ? (
-              <LoadingState label="Comparing supplier quotes in FastAPI…" description="Calculating weighted total landed cost, lead time & reliability." />
+              <LoadingState
+                label={demoMode ? 'Comparing simulated supplier quotes…' : 'Comparing supplier quotes in FastAPI…'}
+                description="Calculating weighted total landed cost, lead time & reliability."
+              />
+            ) : comparisonError ? (
+              <InfoBanner tone="danger" title="Comparison unavailable">{comparisonError}</InfoBanner>
+            ) : comparison.ranked.length === 0 ? (
+              <InfoBanner tone="warning" title="No supplier quotations found">
+                {demoMode
+                  ? 'The offline Demo Mode dataset has no quotations for this material.'
+                  : `No live supplier quotations were returned for ${material.label}. No quotes are fabricated in Live Mode.`}
+              </InfoBanner>
             ) : (
               <DataTable columns={columns} rows={comparison.ranked} />
             )}
             <div className="flex flex-col gap-2 border-t border-slate-100 bg-slate-50/50 p-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                <CheckCircle2 size={14} className="text-success" />
-                Selected: <strong className="text-navy">{selectedSupplier?.name}</strong> · {formatCurrency(selectedSupplier?.totalCost)} total
+                <CheckCircle2 size={14} className={selectedSupplier ? 'text-success' : 'text-slate-300'} />
+                {selectedSupplier
+                  ? <>Selected: <strong className="text-navy">{selectedSupplier.name}</strong> · {formatCurrency(selectedSupplier.totalCost)} total</>
+                  : 'No supplier selected'}
               </div>
               <div className="flex gap-2">
-                <button onClick={refreshComparison} className="btn-secondary py-2 text-xs"><RefreshCw size={13} /> Compare Suppliers</button>
-                <button onClick={openPO} className="btn-primary py-2 text-xs"><FileText size={13} /> Generate PO</button>
+                <button onClick={refreshComparison} disabled={comparing || !workspaceReady} className="btn-secondary py-2 text-xs"><RefreshCw size={13} /> Compare Suppliers</button>
+                <button onClick={openPO} disabled={!selectedSupplier} className="btn-primary py-2 text-xs"><FileText size={13} /> Generate PO</button>
               </div>
             </div>
           </div>
@@ -410,7 +483,7 @@ export default function Procurement() {
                   ['Transportation', formatCurrency(selectedSupplier?.transportation)],
                   ['Cost per unit', `${formatCurrency(selectedSupplier?.costPerUnit)} / ${rateUnit}`],
                   ['Delivery window', `${selectedSupplier?.deliveryDays} days`],
-                  ['Payment terms', selectedSupplier?.paymentTerms],
+                  ['Payment terms', selectedSupplier?.paymentTerms || 'Not provided'],
                 ].map(([label, value]) => (
                   <div key={label} className="flex items-center justify-between gap-2 border-b border-slate-50 pb-2 text-[11px] last:border-0">
                     <span className="text-slate-500">{label}</span>
@@ -434,47 +507,51 @@ export default function Procurement() {
                   <span className="grid h-8 w-8 place-items-center rounded-lg bg-white text-primary ring-1 ring-blue-100"><Sparkles size={15} /></span>
                   <div>
                     <p className="text-xs font-bold text-navy">AI Recommendation</p>
-                    <p className="text-[9px] uppercase tracking-wide text-blue-500">FastAPI procurement optimizer</p>
+                    <p className="text-[9px] uppercase tracking-wide text-blue-500">{demoMode ? 'Simulated demo optimizer' : 'FastAPI procurement optimizer'}</p>
                   </div>
                 </div>
-                <DemoTag />
+                <DemoTag tone={demoMode ? 'violet' : 'emerald'}>{demoMode ? 'Simulated · Demo' : dbStatus.liveTag}</DemoTag>
               </div>
             </div>
             <div className="p-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="text-lg font-extrabold text-navy">{recommended?.name}</p>
-                  <p className="text-[11px] text-slate-500">{recommended?.company}</p>
-                  <Badge tone="success" className="mt-2"><Star size={10} /> Recommended supplier</Badge>
+                  <p className="text-lg font-extrabold text-navy">{recommended?.name || 'No recommendation'}</p>
+                  <p className="text-[11px] text-slate-500">{recommended?.company || (comparing ? 'Comparing supplier quotes…' : 'No quotations available')}</p>
+                  {recommended && <Badge tone="success" className="mt-2"><Star size={10} /> Recommended supplier</Badge>}
                 </div>
                 <div className="relative grid h-16 w-16 place-items-center">
                   <svg viewBox="0 0 36 36" className="h-16 w-16 -rotate-90">
                     <path d="M18 2.5a15.5 15.5 0 1 1 0 31 15.5 15.5 0 0 1 0-31" fill="none" stroke="#E8EDF4" strokeWidth="3" />
                     <path d="M18 2.5a15.5 15.5 0 1 1 0 31 15.5 15.5 0 0 1 0-31" fill="none" stroke="#2563EB" strokeWidth="3" strokeDasharray={`${(recommended?.weightedScore || 0) * 0.974} 100`} strokeLinecap="round" />
                   </svg>
-                  <span className="absolute text-sm font-extrabold text-navy">{recommended?.weightedScore}</span>
+                  <span className="absolute text-sm font-extrabold text-navy">{recommended?.weightedScore ?? '—'}</span>
                 </div>
               </div>
-              <p className="mt-3 text-[11px] leading-relaxed text-slate-600">
-                {recommended?.name} provides the strongest balance of price, reliability and delivery speed. {priceDelta > 0 ? `It costs ${formatCurrency(priceDelta)} more per ${rateUnit} than the cheapest quote` : 'It matches the lowest unit price'} {deliveryGain > 0 ? `but reduces delivery time by ${deliveryGain} days` : 'while maintaining comparable delivery speed'}.
-              </p>
+              {recommended ? (
+                <p className="mt-3 text-[11px] leading-relaxed text-slate-600">
+                  {recommended.name} provides the strongest balance of price, reliability and delivery speed. {priceDelta > 0 ? `It costs ${formatCurrency(priceDelta)} more per ${rateUnit} than the cheapest quote` : 'It matches the lowest unit price'} {deliveryGain > 0 ? `but reduces delivery time by ${deliveryGain} days` : 'while maintaining comparable delivery speed'}.
+                </p>
+              ) : (
+                <p className="mt-3 text-[11px] leading-relaxed text-slate-500">{comparisonError || 'No supplier recommendation is available for this material.'}</p>
+              )}
               <div className="mt-3 grid grid-cols-3 gap-1.5">
                 {[['Price', recommended?.priceScore], ['Delivery', recommended?.deliveryScore], ['Reliability', recommended?.reliability]].map(([label, score]) => (
                   <div key={label} className="rounded-lg bg-slate-50 p-2 text-center">
                     <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
-                    <p className="text-[11px] font-bold text-navy">{score}%</p>
+                    <p className="text-[11px] font-bold text-navy">{score != null ? `${score}%` : '—'}</p>
                   </div>
                 ))}
               </div>
               <div className="mt-3 space-y-1.5">
-                <button onClick={() => { if (!recommended) return; setSelectedId(recommended.id); addToast('success', 'Recommendation selected', `${recommended.name} is now the chosen supplier for this draft.`); }} disabled={!recommended} className="btn-primary w-full py-2 text-xs">
+                <button onClick={() => { if (!recommended) return; setSelectedId(recommended.id); addToast('success', demoMode ? 'Simulated supplier selected' : 'Supplier selected', `${recommended.name} is now the chosen supplier for this draft.`); }} disabled={!recommended} className="btn-primary w-full py-2 text-xs">
                   <CheckCircle2 size={13} /> Select Recommendation
                 </button>
-                <button onClick={() => setApprovalOpen(true)} className="btn-secondary w-full py-2 text-xs">
+                <button onClick={() => setApprovalOpen(true)} disabled={!selectedSupplier || requested} className="btn-secondary w-full py-2 text-xs">
                   <ShieldCheck size={13} /> Request Approval
                 </button>
               </div>
-              {requested && <p className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-center text-[10px] font-semibold text-emerald-700">Approval request sent to Decision Center</p>}
+              {requested && <p className="mt-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-center text-[10px] font-semibold text-slate-600">Approval request recorded in Decision Center</p>}
             </div>
           </section>
 
@@ -497,8 +574,10 @@ export default function Procurement() {
             );
           })}
         </div>
-        <InfoBanner tone="info" title="FastAPI Comparison Active">
-          Supplier quotes are ranked via <code className="rounded bg-white px-1">POST /api/v1/suppliers/compare</code> and require Decision Center approval.
+        <InfoBanner tone={demoMode ? 'warning' : 'info'} title={demoMode ? 'Demo Mode · Simulated Comparison' : 'FastAPI Comparison Active'}>
+          {demoMode
+            ? 'Supplier quotes are ranked locally from the offline synthetic Demo Mode dataset. No production quotations are used or modified.'
+            : 'Supplier quotes are ranked via POST /api/v1/suppliers/compare and require human approval in the Decision Center. Safety gates are never self-certified.'}
         </InfoBanner>
       </SectionCard>
         </div>
@@ -508,7 +587,7 @@ export default function Procurement() {
         open={Boolean(quoteModal)}
         onClose={() => setQuoteModal(null)}
         title={quoteModal ? `${quoteModal.name} — Quote Details` : 'Quote Details'}
-        subtitle="Supplier quotation ranked by FastAPI backend"
+        subtitle={demoMode ? 'Simulated quotation from the offline Demo Mode dataset' : 'Supplier quotation ranked by FastAPI backend'}
         footer={
           <>
             <button onClick={() => setQuoteModal(null)} className="btn-secondary text-xs">Close</button>
@@ -523,14 +602,16 @@ export default function Procurement() {
             <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
               <div>
                 <p className="text-sm font-bold text-navy">{quoteModal.company}</p>
-                <p className="text-[11px] text-slate-500">{quoteModal.location} · {quoteModal.paymentTerms}</p>
-                <div className="mt-1 flex items-center gap-1 text-[11px] text-amber-500">
-                  <Star size={12} fill="currentColor" /> {quoteModal.rating} rating
-                </div>
+                <p className="text-[11px] text-slate-500">{quoteModal.location} · {quoteModal.paymentTerms || 'Terms not stated'}</p>
+                {quoteModal.rating != null && (
+                  <div className="mt-1 flex items-center gap-1 text-[11px] text-amber-500">
+                    <Star size={12} fill="currentColor" /> {quoteModal.rating} rating
+                  </div>
+                )}
               </div>
               <div className="text-right">
                 <p className="text-[10px] uppercase tracking-wide text-slate-400">Weighted score</p>
-                <p className="text-2xl font-extrabold text-primary">{quoteModal.weightedScore}/100</p>
+                <p className="text-2xl font-extrabold text-primary">{quoteModal.weightedScore ?? '—'}{quoteModal.weightedScore != null ? '/100' : ''}</p>
               </div>
             </div>
             <div className="table-wrap rounded-lg border border-slate-200">
@@ -541,8 +622,8 @@ export default function Procurement() {
                     ['Delivery time', `${quoteModal.deliveryDays} days`],
                     ['Reliability', `${quoteModal.reliability}%`],
                     ['Transportation', formatCurrency(quoteModal.transportation)],
-                    ['Available stock', `${formatNumber(quoteModal.stock)} ${material.unit}`],
-                    ['Minimum order', `${formatNumber(quoteModal.minOrder)} ${material.unit}`],
+                    ['Available stock', quoteModal.stock != null ? `${formatNumber(quoteModal.stock)} ${material.unit}` : 'Not provided'],
+                    ['Minimum order', quoteModal.minOrder != null ? `${formatNumber(quoteModal.minOrder)} ${material.unit}` : 'Not provided'],
                     ['Goods cost', formatCurrency(quoteModal.goodsCost)],
                     ['Total estimated cost', formatCurrency(quoteModal.totalCost)],
                   ].map(([label, value]) => (
@@ -554,7 +635,11 @@ export default function Procurement() {
                 </tbody>
               </table>
             </div>
-            <InfoBanner tone="neutral">Purchase approvals are persisted in backend and routed to the Decision Center before ordering.</InfoBanner>
+            <InfoBanner tone={demoMode ? 'warning' : 'neutral'}>
+              {demoMode
+                ? 'Simulated Demo Mode quotation. Any approval request stays offline in the synthetic dataset.'
+                : 'Purchase approvals are routed to the Decision Center for human sign-off before ordering.'}
+            </InfoBanner>
           </div>
         )}
       </Modal>

@@ -34,7 +34,9 @@ export default function Recovery() {
     verifyRecoveryItem,
     decideRecoveryMatch,
     refreshWorkspace,
-    backendConnected,
+    demoMode,
+    workspaceReady,
+    modeLabel,
     inventory,
     addToast,
   } = useApp();
@@ -70,8 +72,12 @@ export default function Recovery() {
       const data = await refreshWorkspace({ silent: true });
       addToast(
         data?.recoveryMatches?.length ? 'success' : 'info',
-        `${data?.recoveryMatches?.length || 0} recovery match(es) computed by backend`,
-        'Evaluated G1 physical verification, G3 condition, and G4 authorization gates.',
+        demoMode
+          ? `${data?.recoveryMatches?.length || 0} simulated recovery match(es) refreshed`
+          : `${data?.recoveryMatches?.length || 0} recovery match(es) computed by backend`,
+        demoMode
+          ? 'Locally recomputed from the offline synthetic Demo Mode dataset.'
+          : 'Evaluated G1 physical verification, G3 condition, and G4 authorization gates.',
       );
     } catch (err) {
       addToast('error', 'Match scan failed', err.message);
@@ -125,22 +131,32 @@ export default function Recovery() {
     <div className="fade-up">
       <PageHeader
         title="Material Recovery"
-        subtitle="Backend surplus-to-requirement matching with T1 physical verification and T2 transfer gate enforcement."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Gate-Enforced Recovery' : 'Offline'}</DemoTag>}
+        subtitle={demoMode
+          ? 'Simulated surplus-to-requirement matching with T1/T2 gate enforcement in the offline Demo Mode dataset.'
+          : 'Backend surplus-to-requirement matching with T1 physical verification and T2 transfer gate enforcement.'}
+        badge={<DemoTag tone={demoMode ? 'violet' : workspaceReady ? 'emerald' : 'danger'}>{demoMode ? 'Demo Mode · Simulated Recovery' : workspaceReady ? 'Gate-Enforced Recovery' : 'Offline'}</DemoTag>}
         actions={
-          <button onClick={runMatchScan} disabled={refreshing} className="btn-primary">
+          <button onClick={runMatchScan} disabled={refreshing || !workspaceReady} className="btn-primary">
             {refreshing ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
-            {refreshing ? 'Refreshing matches…' : 'Refresh Backend Matches'}
+            {refreshing ? 'Refreshing matches…' : demoMode ? 'Refresh Demo Matches' : 'Refresh Backend Matches'}
           </button>
         }
       />
+
+      {demoMode && (
+        <div className="mb-5">
+          <InfoBanner tone="warning" title="Demo Mode · Simulated Recovery">
+            Surplus lots, requirements, T1/T2 verification and transfers are synthetic offline records. No backend evidence or production inventory is modified.
+          </InfoBanner>
+        </div>
+      )}
 
       {gateBlockError && (
         <div className="mb-5 rounded-xl border border-red-300 bg-red-50 p-4 text-xs text-red-900">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="flex items-center gap-1.5 font-bold text-red-800">
-                <AlertTriangle size={15} /> Safety Gate Blocked Transfer ({gateBlockError.material}) — HTTP 409
+                <AlertTriangle size={15} /> Safety Gate Blocked Transfer ({gateBlockError.material}) — {demoMode ? 'Simulated 409' : 'HTTP 409'}
               </p>
               <p className="mt-1">{gateBlockError.message}</p>
               {gateBlockError.blockers?.length > 0 && (
@@ -157,9 +173,9 @@ export default function Recovery() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
           { label: 'Available Surplus', value: totalAvailable, sub: 'Sites with reusable surplus', icon: PackageCheck, tone: 'bg-emerald-50 text-success' },
-          { label: 'Surplus Value', value: formatCurrency(surplusValue, true), sub: 'Tracked in backend', icon: Recycle, tone: 'bg-blue-50 text-primary' },
+          { label: 'Surplus Value', value: formatCurrency(surplusValue, true), sub: demoMode ? 'Synthetic demo valuation' : 'Tracked in backend', icon: Recycle, tone: 'bg-blue-50 text-primary' },
           { label: 'Open Requirements', value: requiredRecovery.filter((i) => i.quantity > 0).length, sub: 'Sites requesting material', icon: Building2, tone: 'bg-amber-50 text-warning' },
-          { label: 'Recorded Transfers', value: approvedTransfers.length, sub: 'Audited in workspace_recovery_transfers', icon: Truck, tone: 'bg-violet-50 text-violet-600' },
+          { label: 'Recorded Transfers', value: approvedTransfers.length, sub: demoMode ? 'Simulated demo transfer log' : 'Audited in workspace_recovery_transfers', icon: Truck, tone: 'bg-violet-50 text-violet-600' },
         ].map((stat) => {
           const Icon = stat.icon;
           return (
@@ -180,7 +196,7 @@ export default function Recovery() {
       <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
         <SectionCard
           title="Available Surplus Lots"
-          subtitle="Click Verify T1/T2 to ingest physical verification & transfer consent in Dev 1 canonical"
+          subtitle={demoMode ? 'Click Verify T1/T2 to record simulated physical verification & transfer consent' : 'Click Verify T1/T2 to ingest physical verification & transfer consent in Dev 1 canonical'}
           action={<Badge tone="success" dot>{totalAvailable} sources</Badge>}
           bodyClassName="pt-3"
         >
@@ -268,8 +284,8 @@ export default function Recovery() {
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold text-navy">Backend Recovery Matches & Safety Gates</h2>
-                <p className="text-[11px] text-slate-500">{recoveryMatches.length} match(es) computed from backend recovery records.</p>
+                <h2 className="text-sm font-bold text-navy">{demoMode ? 'Demo Recovery Matches & Safety Gates' : 'Backend Recovery Matches & Safety Gates'}</h2>
+                <p className="text-[11px] text-slate-500">{recoveryMatches.length} match(es) computed from {demoMode ? 'the offline synthetic Demo Mode dataset' : 'backend recovery records'}.</p>
               </div>
             </div>
             <div className="grid gap-4 lg:grid-cols-2">
@@ -341,7 +357,7 @@ export default function Recovery() {
       </div>
 
       <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <SectionCard title="Recent Transfer Audit Log" subtitle="Persisted in workspace_recovery_transfers" className="lg:col-span-3">
+        <SectionCard title="Recent Transfer Audit Log" subtitle={demoMode ? 'Simulated demo transfer records' : 'Persisted in workspace_recovery_transfers'} className="lg:col-span-3">
           {recoveryTransfers.length === 0 ? (
             <p className="py-4 text-center text-xs text-slate-400">No transfer decisions recorded yet.</p>
           ) : (
@@ -407,7 +423,7 @@ export default function Recovery() {
         open={Boolean(verifyTarget)}
         onClose={() => setVerifyTarget(null)}
         title={`Verify T1 & Authorize T2 · ${verifyTarget?.material}`}
-        subtitle="Writes immutable PHYSICAL_VERIFICATION_RECORD & AUTHORIZATION_OR_CONSENT documents to Dev 1 canonical."
+        subtitle={demoMode ? 'Stores simulated T1/T2 verification evidence in the offline Demo Mode dataset.' : 'Writes immutable PHYSICAL_VERIFICATION_RECORD & AUTHORIZATION_OR_CONSENT documents to Dev 1 canonical.'}
         size="md"
       >
         {verifyTarget && (

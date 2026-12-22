@@ -19,7 +19,7 @@ import { useApp } from '../context/AppContext';
 import PageHeader from '../components/PageHeader';
 import StatCard from '../components/StatCard';
 import Badge, { riskTone, statusTone } from '../components/Badge';
-import { SectionCard, DemoTag, ProgressBar } from '../components/Ui';
+import { SectionCard, DemoTag, ProgressBar, EmptyState, InfoBanner, LoadingState } from '../components/Ui';
 import { ConsumptionChart, PlannedVsActualChart, ProjectDistributionChart, WasteTrendChart } from '../components/Charts';
 import { formatCurrency, formatDate, formatNumber } from '../utils/format';
 import { toWasteTrendData } from '../utils/wasteChart';
@@ -45,7 +45,10 @@ const activityIcon = {
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { projects, inventory, recommendations, wasteRecords, activities, stats, backendConnected, dbStatus } = useApp();
+  const {
+    projects, inventory, recommendations, wasteRecords, activities, stats,
+    demoMode, modeLabel, connectionState, workspaceReady, loading, apiError, dbStatus,
+  } = useApp();
 
   const recentProjects = [...projects]
     .sort((a, b) => (b.lastUpdated || '').localeCompare(a.lastUpdated || ''))
@@ -66,11 +69,7 @@ export default function Dashboard() {
         needed: m.required,
         unit: m.unit,
         severity: ratio < 0.25 ? 'Critical' : ratio < 0.6 ? 'High' : 'Medium',
-        eta: !backendConnected
-          ? 'Backend offline'
-          : dbStatus.backend
-          ? `${dbStatus.backend} live`
-          : 'Backend live',
+        eta: demoMode ? 'Simulated demo' : dbStatus.backend ? `${dbStatus.backend} live` : 'Live',
       };
     });
 
@@ -104,8 +103,10 @@ export default function Dashboard() {
     <div className="fade-up">
       <PageHeader
         title="Construction Intelligence Dashboard"
-        subtitle="Your intelligent platform for smarter material planning and construction waste reduction."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{dbStatus.liveTag}</DemoTag>}
+        subtitle={demoMode
+          ? 'Offline synthetic dataset for exploring smarter material planning and waste reduction.'
+          : 'Live workspace metrics derived from backend projects, inventory and recommendations.'}
+        badge={<DemoTag tone={demoMode ? 'violet' : workspaceReady ? 'emerald' : 'danger'}>{modeLabel}</DemoTag>}
         actions={
           <>
             <Link to="/agents" className="btn-secondary">
@@ -118,40 +119,58 @@ export default function Dashboard() {
         }
       />
 
+      {loading && !demoMode ? (
+        <div className="card"><LoadingState label="Connecting to FastAPI workspace…" description="Loading live projects, inventory, recommendations and activity." /></div>
+      ) : !workspaceReady ? (
+        <div className="card">
+          <EmptyState
+            title="Live workspace unavailable"
+            description={apiError || 'The backend could not be reached. No synthetic figures are substituted in Live Mode; switch to Demo Mode for offline synthetic data.'}
+          />
+        </div>
+      ) : (
+        <>
+      {demoMode && (
+        <div className="mb-4">
+          <InfoBanner tone="warning" title="Demo Mode · Synthetic Data">
+            Every metric and chart below is derived from the offline synthetic Demo Mode dataset. No backend requests are made and no production records are changed.
+          </InfoBanner>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <StatCard icon={FolderKanban} label="Active Projects" value={stats.activeProjects} sub="Across 10 cities in Madhya Pradesh" trend={8.3} trendLabel="vs last quarter" tone="blue" onClick={() => navigate('/projects?status=active')} />
-        <StatCard icon={CheckCircle2} label="Completed Projects" value={stats.completedProjects} sub="Historical intelligence dataset" trend={12.5} trendLabel="vs last year" tone="green" onClick={() => navigate('/historical')} />
-        <StatCard icon={Box} label="Materials Tracked" value={formatNumber(stats.materialsTracked)} sub={`${formatCurrency(stats.inventoryValue, true)} current inventory value`} trend={4.1} trendLabel="coverage this month" tone="violet" onClick={() => navigate('/materials')} />
-        <StatCard icon={CircleDollarSign} label="Potential Savings" value={formatCurrency(stats.potentialSavings, true)} sub="Avoided purchases + recovery value" trend={18.2} trendLabel="vs last quarter" tone="green" onClick={() => navigate('/reports')} />
-        <StatCard icon={Recycle} label="Recovery Opportunities" value={stats.recoveryOpportunities} sub="Surplus materials with viable matches" tone="amber" onClick={() => navigate('/recovery')} />
+        <StatCard icon={FolderKanban} label="Active Projects" value={stats.activeProjects} sub={demoMode ? 'Synthetic demo portfolio' : 'Active backend projects'} tone="blue" onClick={() => navigate('/projects?status=active')} />
+        <StatCard icon={CheckCircle2} label="Completed Projects" value={stats.completedProjects} sub={demoMode ? 'Synthetic history sample' : 'Completed backend projects'} tone="green" onClick={() => navigate('/historical')} />
+        <StatCard icon={Box} label="Materials Tracked" value={formatNumber(stats.materialsTracked)} sub={`${formatCurrency(stats.inventoryValue, true)} current inventory value`} tone="violet" onClick={() => navigate('/materials')} />
+        <StatCard icon={CircleDollarSign} label="Potential Savings" value={formatCurrency(stats.potentialSavings, true)} sub="Avoided purchases + recovery value" tone="green" onClick={() => navigate('/reports')} />
+        <StatCard icon={Recycle} label="Recovery Opportunities" value={stats.recoveryOpportunities} sub="Surplus materials in recovery pool" tone="amber" onClick={() => navigate('/recovery')} />
       </div>
 
       <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-12">
         <SectionCard
           className="xl:col-span-8"
           title="Monthly Material Consumption"
-          subtitle="Indexed material movement across active sites"
+          subtitle={demoMode ? 'Synthetic material movement across demo sites' : 'Indexed material movement across active sites'}
           action={<Link to="/reports" className="text-xs font-semibold text-primary hover:underline">View report</Link>}
         >
-          <ConsumptionChart data={liveMonthlyConsumption} height={262} />
+          {liveMonthlyConsumption.length ? <ConsumptionChart data={liveMonthlyConsumption} height={262} /> : <EmptyState title="No inventory lines" description="Add materials to see indexed consumption." />}
         </SectionCard>
 
         <SectionCard
           className="xl:col-span-4"
           title="Planned vs Actual"
-          subtitle={`Consumed % vs planned requirement (${dbStatus.dbLabel})`}
+          subtitle={`Consumed % vs planned requirement (${demoMode ? 'synthetic demo' : dbStatus.dbLabel})`}
           action={<Badge tone="info">{livePlannedVsActual.length} lines</Badge>}
         >
-          <PlannedVsActualChart data={livePlannedVsActual} height={262} />
+          {livePlannedVsActual.length ? <PlannedVsActualChart data={livePlannedVsActual} height={262} /> : <EmptyState title="No requirement lines" description="No material requirements are recorded." />}
         </SectionCard>
 
         <SectionCard
           className="xl:col-span-4"
           title="Material Waste Trends"
-          subtitle="Waste as a share of total consumption"
-          action={<span className="text-[11px] font-semibold text-success">↓ 38% since June</span>}
+          subtitle={demoMode ? 'Synthetic waste as a share of total consumption' : 'Waste as a share of total consumption'}
         >
-          <WasteTrendChart data={liveWasteTrend} height={238} />
+          {liveWasteTrend.length ? <WasteTrendChart data={liveWasteTrend} height={238} /> : <EmptyState title="No waste records" description="No consumption variance periods are available." />}
         </SectionCard>
 
         <SectionCard
@@ -159,16 +178,19 @@ export default function Dashboard() {
           title="Project-wise Material Distribution"
           subtitle="Estimated material value by project · ₹ thousands"
         >
-          <ProjectDistributionChart data={liveProjectDist} height={238} />
+          {liveProjectDist.length ? <ProjectDistributionChart data={liveProjectDist} height={238} /> : <EmptyState title="No projects" description="Create a project to see distribution." />}
         </SectionCard>
 
         <SectionCard
           className="xl:col-span-4"
           title="Material Shortage Alerts"
-          subtitle={`Live ${dbStatus.dbLabel} requirements below stock`}
+          subtitle={demoMode ? 'Synthetic requirements below stock' : `Live ${dbStatus.dbLabel} requirements below stock`}
           action={<Link to="/materials" className="text-xs font-semibold text-primary hover:underline">Open inventory</Link>}
           bodyClassName="pt-3"
         >
+          {liveShortageAlerts.length === 0 ? (
+            <EmptyState title="No shortages" description="All tracked materials meet or exceed their recorded requirements." />
+          ) : (
           <div className="space-y-2.5">
             {liveShortageAlerts.map((alert) => (
               <button
@@ -192,6 +214,7 @@ export default function Dashboard() {
               </button>
             ))}
           </div>
+          )}
         </SectionCard>
       </div>
 
@@ -199,10 +222,13 @@ export default function Dashboard() {
         <SectionCard
           className="xl:col-span-7"
           title="Recent Projects"
-          subtitle="Latest activity across the project portfolio"
+          subtitle={demoMode ? 'Synthetic demo project portfolio' : 'Latest activity across the project portfolio'}
           action={<Link to="/projects" className="text-xs font-semibold text-primary hover:underline">All projects</Link>}
           bodyClassName="pt-2"
         >
+          {recentProjects.length === 0 ? (
+            <EmptyState title="No projects" description="No project records are available in this workspace." />
+          ) : (
           <div className="divide-y divide-slate-100">
             {recentProjects.map((project) => (
               <button
@@ -230,15 +256,19 @@ export default function Dashboard() {
               </button>
             ))}
           </div>
+          )}
         </SectionCard>
 
         <SectionCard
           className="xl:col-span-5"
           title="Recent AI Recommendations"
-          subtitle="8-agent orchestrator · requires human approval"
+          subtitle={demoMode ? 'Simulated 8-agent workflow · requires human approval' : '8-agent orchestrator · requires human approval'}
           action={<Link to="/decisions" className="text-xs font-semibold text-primary hover:underline">Decision Center</Link>}
           bodyClassName="pt-2"
         >
+          {recentRecommendations.length === 0 ? (
+            <EmptyState title="No recommendations" description="Run the 8-agent workflow to generate reviewable recommendations." />
+          ) : (
           <div className="space-y-2.5">
             {recentRecommendations.map((rec) => (
               <button
@@ -263,6 +293,7 @@ export default function Dashboard() {
               </button>
             ))}
           </div>
+          )}
         </SectionCard>
       </div>
 
@@ -303,9 +334,12 @@ export default function Dashboard() {
           className="xl:col-span-7"
           title="Recent Activity"
           subtitle="Project, inventory and decision events"
-          action={<span className="text-[10px] font-semibold text-slate-400">Live backend audit log</span>}
+          action={<span className="text-[10px] font-semibold text-slate-400">{demoMode ? 'Simulated demo activity log' : 'Live backend audit log'}</span>}
           bodyClassName="pt-3"
         >
+          {activities.length === 0 ? (
+            <EmptyState title="No activity yet" description="Workspace actions will appear here as they are recorded." />
+          ) : (
           <div className="space-y-3.5">
             {activities.slice(0, 5).map((activity, index) => {
               const Icon = activityIcon[activity.icon] || Activity;
@@ -324,6 +358,7 @@ export default function Dashboard() {
               );
             })}
           </div>
+          )}
         </SectionCard>
       </div>
 
@@ -341,6 +376,8 @@ export default function Dashboard() {
           <Sparkles size={15} /> Analyse Historical Projects
         </button>
       </div>
+        </>
+      )}
     </div>
   );
 }

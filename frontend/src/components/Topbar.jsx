@@ -51,7 +51,12 @@ const notifTone = {
 export default function Topbar({ onMenu, collapsed }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { projects, inventory, recommendations, notifications, user, stats, markNotificationRead, markAllNotificationsRead, resetDemoData, setSelectedProjectId, logout, authenticationMode } = useApp();
+  const {
+    projects, inventory, recommendations, notifications, user, stats,
+    markNotificationRead, markAllNotificationsRead, resetDemoData,
+    setSelectedProjectId, logout, authenticationMode,
+    mode, switchMode, connectionState,
+  } = useApp();
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -172,6 +177,37 @@ export default function Topbar({ onMenu, collapsed }) {
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2">
+          <div
+            className="flex items-center rounded-lg border border-slate-200 bg-slate-100/80 p-0.5"
+            role="group"
+            aria-label="Workspace data mode"
+            data-testid="mode-selector"
+          >
+            <button
+              type="button"
+              onClick={() => switchMode('demo')}
+              aria-pressed={mode === 'demo'}
+              data-testid="mode-demo"
+              title="Offline Demo Mode with clearly labelled synthetic data"
+              className={`rounded-md px-2 py-1.5 text-[11px] font-bold transition-colors ${mode === 'demo' ? 'bg-amber-400 text-navy shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+            >
+              <span className="hidden sm:inline">Demo Mode</span>
+              <span className="sm:hidden">Demo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('live')}
+              aria-pressed={mode === 'live'}
+              data-testid="mode-live"
+              title="Live Mode using the real FastAPI backend and database"
+              className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-bold transition-colors ${mode === 'live' ? 'bg-navy text-white shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+            >
+              {mode === 'live' && connectionState === 'CONNECTING' && <Sparkles size={10} className="animate-pulse" />}
+              <span className="hidden sm:inline">Live Mode</span>
+              <span className="sm:hidden">Live</span>
+            </button>
+          </div>
+
           <div className="hidden md:block relative" ref={searchRef}>
             <div className="flex w-[260px] items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 transition">
               <Search size={15} className="shrink-0 text-slate-400" />
@@ -333,10 +369,10 @@ export default function Topbar({ onMenu, collapsed }) {
                     <LayoutDashboard size={14} /> Dashboard
                   </button>
                   <button
-                    onClick={() => { resetDemoData(); setProfileOpen(false); }}
+                    onClick={() => { Promise.resolve(resetDemoData()).catch(() => {}); setProfileOpen(false); }}
                     className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100"
                   >
-                    <CircleHelp size={14} /> Reset workspace baseline
+                    <CircleHelp size={14} /> {mode === 'demo' ? 'Restore demo baseline' : 'Reset workspace baseline'}
                   </button>
                   <button
                     onClick={() => { logout(); setProfileOpen(false); navigate('/login'); }}

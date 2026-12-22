@@ -24,5 +24,15 @@ export function approvalBlockReason(rec) {
     return `Approval blocked: option tier is ${rec.optionTier}, not CLEARED.`;
   }
 
+  const unproven = gateEntries
+    .filter(([, val]) => {
+      if (typeof val === 'string') return false;
+      return val?.status === 'PASS' && !(val.evidence_ids?.length || val.evidenceIds?.length);
+    })
+    .map(([key]) => key);
+  if (unproven.length) {
+    return `Approval blocked: PASS gates lack stored evidence provenance — ${unproven.join(', ')}.`;
+  }
+
   return null;
 }
