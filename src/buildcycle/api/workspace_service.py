@@ -9,7 +9,7 @@ import sys
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -18,6 +18,9 @@ for _path in (_REPO_ROOT, _REPO_ROOT / "backend"):
         sys.path.insert(0, str(_path))
 
 from backend.app.evidence.tiers import classify_document_tier
+from buildcycle.api import security
+from buildcycle.api.scenario_seeding import _seed_transformer_db
+from buildcycle.mcp_server.registry import AGENT_DESCRIPTIONS, AGENT_RUNNERS
 
 
 def _utc_now() -> str:
@@ -846,14 +849,140 @@ def _calculate_material_needs(
     }
 
 
-def _agent_catalog_with_runs(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    meta = [
-        ("discover_assets", "Asset Discovery & Availability", "Cross-site asset identification, T1 existence verification, and release confirmation (G1).", "scan", "blue"),
-        ("assess_interoperability", "Technical Interoperability", "Unit-normalized specification comparison with T1/T2 precedence and engineering review flags (G2).", "calculator", "indigo"),
-        ("assess_condition", "Condition & Reuse Readiness", "Inspection, maintenance, test, and storage record evaluation with zero safety assumptions (G3).", "history", "green"),
-        ("assess_transfer_authorization", "Ownership & Authorization", "Title verification, contract transfer clause evaluation, and signed consent gating (G4).", "recycle", "amber"),
-        ("analyse_procurement", "Procurement & Bid Intelligence", "Supplier quotation normalization, landed cost/schedule estimation, and lead-time risks (Commercial).", "truck", "blue"),
+_AGENT_CATALOG_META = {
+    "discover_assets": (
+        "Asset Discovery & Availability",
+        "Cross-site asset identification, T1 existence verification, and release confirmation (G1).",
+        "scan",
+        "blue",
+    ),
+    "assess_interoperability": (
+        "Technical Interoperability",
+        "Unit-normalized specification comparison with T1/T2 precedence and engineering review flags (G2).",
+        "calculator",
+        "indigo",
+    ),
+    "assess_condition": (
+        "Condition & Reuse Readiness",
+        "Inspection, maintenance, test, and storage record evaluation with zero safety assumptions (G3).",
+        "history",
+        "green",
+    ),
+    "assess_transfer_authorization": (
+        "Ownership & Authorization",
+        "Title verification, contract transfer clause evaluation, and signed consent gating (G4).",
+        "recycle",
+        "amber",
+    ),
+    "analyse_procurement": (
+        "Procurement & Bid Intelligence",
+        "Supplier quotation normalization, landed cost/schedule estimation, and lead-time risks (Commercial).",
+        "truck",
+        "blue",
+    ),
+    "waste_intelligence": (
+        "Waste Intelligence",
+        "Planned-vs-actual variance analysis with evidence-linked root-cause classification and cost impact.",
+        "recycle",
+        "amber",
+    ),
+    "project_risk": (
+        "Project Risk",
+        "Probability x impact risk register across schedule, cost, safety, compliance and technical categories.",
+        "shield",
+        "red",
+    ),
+    "construction_memory": (
+        "Construction Memory",
+        "Cross-project reuse matching for verified surplus with consumption-feedback learning.",
+        "history",
+        "indigo",
+    ),
+}
+
+
+def _extract_gate_entries(gates: dict[str, Any]) -> list[tuple[str, Any, list[str]]]:
+    entries: list[tuple[str, Any, list[str]]] = []
+    for key, value in (gates or {}).items():
+        if isinstance(value, dict):
+            status = value.get("status")
+            raw_eids = value.get("evidence_ids")
+            eids = (
+                [eid.strip() for eid in raw_eids if isinstance(eid, str) and eid.strip()]
+                if isinstance(raw_eids, list)
+                else []
+            )
+        else:
+            status = value
+            eids = []
+        entries.append((key, status, eids))
+    return entries
+
+
+def _unproven_pass_gates(gate_entries: list[tuple[str, Any, list[str]]], raw_store: Any) -> list[str]:
+    unproven: list[str] = []
+    for key, status, eids in gate_entries:
+        if status != "PASS":
+            continue
+        if not eids:
+            unproven.append(f"{key} (missing evidence_ids)")
+            continue
+        missing = [eid for eid in eids if not raw_store.evidence_exists(eid)]
+        if missing:
+            unproven.append(f"{key} (unknown evidence {missing})")
+    return unproven
+
+
+def _runs_for_workflow(conn: sqlite3.Connection, run_key: str, *, after_rowid: int = 0) -> list[dict[str, Any]]:
+    """Return agent_runs belonging strictly to one workflow execution."""
+    return [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT run_id, agent_id, status, started_at, finished_at
+            FROM agent_runs
+            WHERE rowid > ? AND correlation_id LIKE ?
+            ORDER BY rowid
+            """,
+            (after_rowid, f"%{run_key}%"),
+        ).fetchall()
     ]
+
+
+def _agent_run_details(conn: sqlite3.Connection, run_key: str, *, after_rowid: int = 0) -> list[dict[str, Any]]:
+    """Return per-agent status and skip/failure reasons for a single workflow."""
+    out = []
+    for r in conn.execute(
+        """
+        SELECT run_id, agent_id, status, result_json, error_json
+        FROM agent_runs
+        WHERE rowid > ? AND correlation_id LIKE ?
+        ORDER BY rowid
+        """,
+        (after_rowid, f"%{run_key}%"),
+    ).fetchall():
+        reason = None
+        for raw in (r["result_json"], r["error_json"]):
+            if not raw:
+                continue
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict) and parsed.get("reason"):
+                    reason = str(parsed["reason"])
+                    break
+            except (ValueError, TypeError):
+                continue
+        out.append({"runId": r["run_id"], "agentId": r["agent_id"], "status": r["status"], "reason": reason})
+    return out
+
+
+def _agent_catalog_with_runs(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Describe every agent registered with the MCP dispatcher.
+
+    Registration and execution are separate facts: only run-derived fields are
+    populated from ``agent_runs``. Agents without runs report null telemetry
+    rather than a fabricated success rate or last-execution timestamp.
+    """
     rows = conn.execute(
         """
         SELECT agent_id,
@@ -867,22 +996,30 @@ def _agent_catalog_with_runs(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     by_id = {r["agent_id"]: dict(r) for r in rows}
 
     agents = []
-    for aid, name, desc, icon, tone in meta:
+    for aid in AGENT_RUNNERS:
+        name, desc, icon, tone = _AGENT_CATALOG_META.get(
+            aid,
+            (
+                aid.replace("_", " ").title(),
+                AGENT_DESCRIPTIONS.get(aid, "Registered MCP specialist agent."),
+                "activity",
+                "blue",
+            ),
+        )
         info = by_id.get(aid, {"runs": 0, "ok": 0, "last_run": None})
         runs = int(info["runs"] or 0)
         ok = int(info["ok"] or 0)
-        rate = round((ok / runs) * 100) if runs > 0 else 100
         agents.append({
             "id": aid,
             "name": name,
             "description": desc,
             "icon": icon,
             "tone": tone,
-            "status": "Active",
+            "status": "Registered",
             "runs": runs,
             "completedRuns": ok,
-            "successRate": rate,
-            "lastExecution": info["last_run"] or "Ready",
+            "successRate": round((ok / runs) * 100) if runs > 0 else None,
+            "lastExecution": info["last_run"] or None,
         })
     return agents
 
@@ -1195,7 +1332,10 @@ def _build_agent_request(agent_id: str, project_ids: list[str], equipment_ids: l
 
 def create_workspace_router(get_orchestrator: Any) -> APIRouter:
     """Create workspace REST router bound to the initialized Orchestrator & SQLite store."""
-    router = APIRouter(prefix="/api/v1")
+    router = APIRouter(
+        prefix="/api/v1",
+        dependencies=[Depends(security.require_workspace_auth)],
+    )
 
     def _ctx():
         orch = get_orchestrator()
@@ -1203,7 +1343,10 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         ensure_workspace_seeded(raw_store.conn, raw_store)
         return orch, raw_store, raw_store.conn
 
-    @router.get("/workspace/bootstrap")
+    def _audit(conn, request: Request, event_type: str, subject: str = "operator", detail: str = "") -> None:
+        security.log_security_event(conn, event_type, request.url.path, subject, "SUCCESS", detail)
+
+    @router.get("/workspace/bootstrap", dependencies=[Depends(security.rate_limit("read"))])
     async def bootstrap():
         _, raw_store, conn = _ctx()
         proj_rows = conn.execute("SELECT * FROM workspace_projects ORDER BY last_updated DESC, created_at DESC").fetchall()
@@ -1238,12 +1381,17 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
             "dbPath": db_meta["db_name"],
         }
 
-    @router.post("/workspace/reset-demo")
-    async def reset_demo():
+    @router.post(
+        "/workspace/reset-demo",
+        dependencies=[Depends(security.require_demo_reset_guard), Depends(security.rate_limit("reset"))],
+    )
+    async def reset_demo(request: Request):
         _, raw_store, conn = _ctx()
-        return reset_workspace_demo(conn, raw_store)
+        result = reset_workspace_demo(conn, raw_store)
+        _audit(conn, request, "WORKSPACE_RESET", detail="reset-demo")
+        return result
 
-    @router.get("/projects")
+    @router.get("/projects", dependencies=[Depends(security.rate_limit("read"))])
     async def list_projects(status: str | None = None, search: str | None = None):
         _, _, conn = _ctx()
         rows = conn.execute("SELECT * FROM workspace_projects ORDER BY last_updated DESC, created_at DESC").fetchall()
@@ -1255,7 +1403,7 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
             out = [p for p in out if q in f"{p['name']} {p['location']} {p['code']} {p['manager']}".lower()]
         return {"projects": out}
 
-    @router.post("/projects")
+    @router.post("/projects", dependencies=[Depends(security.rate_limit("mutation"))])
     async def create_project(payload: ProjectCreatePayload):
         _, _, conn = _ctx()
         now = _utc_now()
@@ -1319,7 +1467,7 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         row = conn.execute("SELECT * FROM workspace_projects WHERE id = ?", (pid,)).fetchone()
         return {"project": _row_to_project(conn, row)}
 
-    @router.put("/projects/{project_id}")
+    @router.put("/projects/{project_id}", dependencies=[Depends(security.rate_limit("mutation"))])
     async def update_project(project_id: str, payload: ProjectUpdatePayload):
         _, _, conn = _ctx()
         existing = conn.execute("SELECT * FROM workspace_projects WHERE id = ?", (project_id,)).fetchone()
@@ -1356,9 +1504,10 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         row = conn.execute("SELECT * FROM workspace_projects WHERE id = ?", (project_id,)).fetchone()
         return {"project": _row_to_project(conn, row)}
 
-    @router.post("/projects/{project_id}/leftover")
+    @router.post("/projects/{project_id}/leftover", dependencies=[Depends(security.rate_limit("mutation"))])
     async def record_leftover(project_id: str, payload: LeftoverRecordPayload):
         _, raw_store, conn = _ctx()
+        security.verify_project_scope(conn, project_id)
         proj = conn.execute("SELECT * FROM workspace_projects WHERE id = ?", (project_id,)).fetchone()
         if not proj:
             raise HTTPException(404, f"Project '{project_id}' not found")
@@ -1475,7 +1624,7 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         updated_proj = _row_to_project(conn, conn.execute("SELECT * FROM workspace_projects WHERE id = ?", (project_id,)).fetchone())
         return {"project": updated_proj, "lotIds": created_lots}
 
-    @router.get("/materials")
+    @router.get("/materials", dependencies=[Depends(security.rate_limit("read"))])
     async def list_materials(project_id: str | None = None):
         _, _, conn = _ctx()
         if project_id:
@@ -1484,9 +1633,10 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
             rows = conn.execute("SELECT * FROM workspace_materials ORDER BY last_updated DESC, rowid").fetchall()
         return {"materials": [_row_to_material(r) for r in rows]}
 
-    @router.post("/materials")
+    @router.post("/materials", dependencies=[Depends(security.rate_limit("mutation"))])
     async def add_material(payload: MaterialCreatePayload):
         _, _, conn = _ctx()
+        security.verify_project_scope(conn, payload.projectId)
         today = _today_iso()
         mid = f"mat-{uuid4().hex[:8]}"
         hist_rate, rate_unit, _, _ = _MATERIAL_HIST_RATES.get(payload.name, (0.0, "per unit", payload.category, payload.grade))
@@ -1512,7 +1662,7 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         row = conn.execute("SELECT * FROM workspace_materials WHERE id = ?", (mid,)).fetchone()
         return {"material": _row_to_material(row)}
 
-    @router.patch("/materials/{material_id}")
+    @router.patch("/materials/{material_id}", dependencies=[Depends(security.rate_limit("mutation"))])
     async def update_material(material_id: str, payload: MaterialUpdatePayload):
         _, _, conn = _ctx()
         row = conn.execute("SELECT * FROM workspace_materials WHERE id = ?", (material_id,)).fetchone()
@@ -1538,7 +1688,7 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         updated = conn.execute("SELECT * FROM workspace_materials WHERE id = ?", (material_id,)).fetchone()
         return {"material": _row_to_material(updated)}
 
-    @router.post("/materials/calculate")
+    @router.post("/materials/calculate", dependencies=[Depends(security.rate_limit("read"))])
     async def calculate_materials(payload: MaterialCalcPayload):
         _, _, conn = _ctx()
         items = list(payload.items)
@@ -1560,14 +1710,14 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         calc = _calculate_material_needs(conn, items, area=proj_area, use_store_stock=payload.useStoreStock)
         return calc
 
-    @router.get("/recovery/matches")
+    @router.get("/recovery/matches", dependencies=[Depends(security.rate_limit("read"))])
     async def list_recovery_matches():
         _, _, conn = _ctx()
         avail = [_row_to_recovery_item(r) for r in conn.execute("SELECT * FROM workspace_recovery_items WHERE kind = 'AVAILABLE'").fetchall()]
         req = [_row_to_recovery_item(r) for r in conn.execute("SELECT * FROM workspace_recovery_items WHERE kind = 'REQUIRED'").fetchall()]
         return {"matches": _compute_recovery_matches(conn), "available": avail, "required": req}
 
-    @router.post("/recovery/items/{item_id}/verify")
+    @router.post("/recovery/items/{item_id}/verify", dependencies=[Depends(security.rate_limit("mutation"))])
     async def verify_recovery_item(item_id: str, payload: VerifyRecoveryPayload):
         _, raw_store, conn = _ctx()
         row = conn.execute("SELECT * FROM workspace_recovery_items WHERE id = ?", (item_id,)).fetchone()
@@ -1635,7 +1785,7 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         updated = _row_to_recovery_item(conn.execute("SELECT * FROM workspace_recovery_items WHERE id = ?", (item_id,)).fetchone())
         return {"item": updated, "matches": _compute_recovery_matches(conn)}
 
-    @router.post("/recovery/matches/{match_id}/decide")
+    @router.post("/recovery/matches/{match_id}/decide", dependencies=[Depends(security.rate_limit("mutation"))])
     async def decide_recovery(match_id: str, payload: RecoveryDecisionPayload):
         _, _, conn = _ctx()
         decision = payload.decision.lower()
@@ -1699,14 +1849,14 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         conn.commit()
         return {"status": decision, "transferId": tid, "matches": _compute_recovery_matches(conn)}
 
-    @router.get("/suppliers")
+    @router.get("/suppliers", dependencies=[Depends(security.rate_limit("read"))])
     async def list_suppliers():
         _, _, conn = _ctx()
         quo_rows = conn.execute("SELECT body_json FROM entities_current WHERE entity_type = 'SupplierQuotation'").fetchall()
         equipment_quotes = [json.loads(r[0]) for r in quo_rows]
         return {"suppliers": _MATERIAL_SUPPLIERS, "equipmentQuotations": equipment_quotes}
 
-    @router.post("/suppliers/compare")
+    @router.post("/suppliers/compare", dependencies=[Depends(security.rate_limit("read"))])
     async def compare_suppliers_api(payload: SupplierComparePayload):
         _, raw_store, conn = _ctx()
         quotes = [s for s in _MATERIAL_SUPPLIERS if s["material"] == payload.material.lower()]
@@ -1755,28 +1905,28 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
             "fastest": fastest,
         }
 
-    @router.get("/recommendations")
+    @router.get("/recommendations", dependencies=[Depends(security.rate_limit("read"))])
     async def list_recommendations():
         _, _, conn = _ctx()
         rows = conn.execute("SELECT * FROM workspace_recommendations ORDER BY created_at DESC").fetchall()
         return {"recommendations": [_row_to_recommendation(r) for r in rows]}
 
-    @router.post("/recommendations")
+    @router.post("/recommendations", dependencies=[Depends(security.rate_limit("mutation"))])
     async def create_recommendation(payload: RecommendationCreatePayload):
         _, _, conn = _ctx()
         now = _utc_now()
         rid = f"REC-WS-{uuid4().hex[:6].upper()}"
         label = datetime.now().strftime("%d %b %Y, %I:%M %p")
-        gate_statuses = [
-            (v.get("status") if isinstance(v, dict) else v)
-            for v in (payload.gates or {}).values()
-        ]
+        gate_entries = _extract_gate_entries(payload.gates or {})
+        gate_statuses = [status for _, status, _ in gate_entries]
         if any(s == "FAIL" for s in gate_statuses):
             derived_tier = "ELIMINATED"
-        elif any(s == "UNRESOLVED" for s in gate_statuses):
+        elif any(s != "PASS" for s in gate_statuses):
             derived_tier = "CONDITIONAL"
-        elif gate_statuses and all(s == "PASS" for s in gate_statuses):
-            derived_tier = "CLEARED"
+        elif gate_statuses:
+            # Direct/manual callers cannot self-certify CLEARED gates without
+            # orchestrator gate evaluation and stored evidence provenance.
+            derived_tier = "UNVERIFIED"
         else:
             derived_tier = None
         conn.execute(
@@ -1800,7 +1950,7 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         conn.commit()
         return {"recommendation": _row_to_recommendation(conn.execute("SELECT * FROM workspace_recommendations WHERE id = ?", (rid,)).fetchone())}
 
-    @router.post("/recommendations/{rec_id}/decision")
+    @router.post("/recommendations/{rec_id}/decision", dependencies=[Depends(security.rate_limit("mutation"))])
     async def decide_recommendation(rec_id: str, payload: RecommendationDecisionPayload):
         _, raw_store, conn = _ctx()
         row = conn.execute("SELECT * FROM workspace_recommendations WHERE id = ?", (rec_id,)).fetchone()
@@ -1815,15 +1965,33 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         gates = json.loads(row["gates_json"] or "{}")
         tier = row["option_tier"]
         if decision == "approved":
-            failing_or_unresolved = [
-                k
-                for k, v in gates.items()
-                if (v.get("status") if isinstance(v, dict) else v) in {"UNRESOLVED", "FAIL"}
-            ]
-            if (tier and tier != "CLEARED") or failing_or_unresolved:
+            gate_entries = _extract_gate_entries(gates)
+            if not gate_entries:
                 raise HTTPException(
                     409,
-                    f"Safety gate block: cannot approve recommendation with tier={tier or 'UNVERIFIED'} and unresolved/failing gates {failing_or_unresolved}",
+                    "Safety gate block: recommendation has no recorded gate evidence; approval requires verified gate results",
+                )
+            non_passing_gates = [key for key, status, _ in gate_entries if status != "PASS"]
+            if non_passing_gates:
+                raise HTTPException(
+                    409,
+                    f"Safety gate block: cannot approve recommendation with tier={tier or 'UNVERIFIED'} and non-PASS gates {non_passing_gates}",
+                )
+            if tier != "CLEARED":
+                raise HTTPException(
+                    409,
+                    f"Safety gate block: cannot approve recommendation with tier={tier or 'UNVERIFIED'}; option tier must be CLEARED",
+                )
+            if not row["raw_recommendation_json"]:
+                raise HTTPException(
+                    409,
+                    "Safety gate block: recommendation has no orchestrator evaluation provenance; approval requires an orchestrator-verified recommendation",
+                )
+            unproven_gates = _unproven_pass_gates(gate_entries, raw_store)
+            if unproven_gates:
+                raise HTTPException(
+                    409,
+                    f"Safety gate block: PASS gates lack valid stored evidence provenance: {unproven_gates}",
                 )
 
         now = _utc_now()
@@ -1841,13 +2009,13 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         conn.commit()
         return {"recommendation": _row_to_recommendation(conn.execute("SELECT * FROM workspace_recommendations WHERE id = ?", (rec_id,)).fetchone())}
 
-    @router.get("/agents/summary")
+    @router.get("/agents/summary", dependencies=[Depends(security.rate_limit("read"))])
     async def agent_summary():
         _, _, conn = _ctx()
         runs = [dict(r) for r in conn.execute("SELECT run_id, agent_id, status, started_at, finished_at FROM agent_runs ORDER BY rowid DESC LIMIT 30").fetchall()]
         return {"agents": _agent_catalog_with_runs(conn), "agentRuns": runs}
 
-    @router.post("/workflows/run")
+    @router.post("/workflows/run", dependencies=[Depends(security.rate_limit("orchestration"))])
     async def run_orchestrator_workflow(payload: WorkflowRunPayload):
         orch, raw_store, conn = _ctx()
         today = date.today()
@@ -1855,12 +2023,11 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         dec_by = payload.decisionByDate or (today + timedelta(days=14)).isoformat()
         on_site = payload.requiredOnSiteDate or (today + timedelta(days=180)).isoformat()
 
-        # Run genuine 5-agent orchestrator on the configured SQLite store
+        # Run genuine 8-agent orchestrator on the configured SQLite store
         # If testing non-CLEARED scenarios (B..G), run in an isolated copy DB seeded cleanly so portfolio DB is untouched
         if payload.scenario and payload.scenario.upper() in {"B", "C", "D", "E", "F_UNRESOLVED", "F_RECONCILED", "G"}:
             import tempfile
             from pathlib import Path
-            from tests.test_e2e_transformer_integration import _seed_transformer_db
             from buildcycle.orchestrator.dispatcher_invoker import create_dispatcher_invoker
             from buildcycle.orchestrator.orchestrator import Orchestrator
 
@@ -1880,6 +2047,10 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
                 sc_inv = create_dispatcher_invoker(str(sc_db))
                 try:
                     sc_orch = Orchestrator(sc_inv)
+                    run_key = f"ws-sc-{sc.lower()}-{uuid4().hex[:6]}"
+                    after_rowid = int(
+                        sc_inv.raw_store.conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM agent_runs").fetchone()[0]
+                    )
                     rec_model = sc_orch.run({
                         "request_text": payload.requestText or f"Scenario {sc} transformer reuse evaluation (SYNTHETIC).",
                         "receiving_project_id": "PRJ-TX-RECV",
@@ -1887,17 +2058,20 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
                         "equipment_class": "TRANSFORMER",
                         "evidence_scope": ["DOC-TX-REQ", "DOC-TX-AR", "DOC-TX-PO", "DOC-TX-VERIF", "DOC-TX-REL", "DOC-TX-FAT", "DOC-TX-SLD", "DOC-TX-ENGSIGN", "DOC-TX-INSP", "DOC-TX-MAINT", "DOC-TX-TEST", "DOC-TX-STOR", "DOC-TX-OWN", "DOC-TX-CONTRACT", "DOC-TX-CONSENT", "DOC-TX-FREIGHT", "DOC-TX-SVC", "DOC-TX-Q1"],
                         "policy_overrides": {"human_approval_impact_threshold": {"cost": 250000, "currency": "USD", "schedule_weeks": 4}},
-                        "idempotency_key": f"ws-sc-{sc.lower()}-{uuid4().hex[:6]}",
+                        "idempotency_key": run_key,
                         "required_on_site_date": on_site,
                         "decision_by_date": dec_by,
                         "as_of_date": as_of,
                         "priority": payload.priority,
                     })
-                    runs = [dict(r) for r in sc_inv.raw_store.conn.execute("SELECT run_id, agent_id, status, started_at, finished_at FROM agent_runs ORDER BY rowid").fetchall()]
+                    runs = _runs_for_workflow(sc_inv.raw_store.conn, run_key, after_rowid=after_rowid)
+                    agent_run_details = _agent_run_details(sc_inv.raw_store.conn, run_key, after_rowid=after_rowid)
                     resolved_ev = [sc_inv.raw_store.get_evidence(eid) for eid in rec_model.evidence_ids if sc_inv.raw_store.evidence_exists(eid)]
                 finally:
                     sc_inv.close()
         else:
+            run_key = f"ws-run-{uuid4().hex[:8]}"
+            after_rowid = int(conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM agent_runs").fetchone()[0])
             rec_model = orch.run({
                 "request_text": payload.requestText or "PRJ-TX-RECV needs a 2500 kVA 11/0.415 kV 50 Hz Dyn11 transformer (SYNTHETIC). Evaluate surplus transformer EQ-TX-2500-01 at PRJ-TX-SRC vs new procurement.",
                 "receiving_project_id": payload.receivingProjectId,
@@ -1905,14 +2079,14 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
                 "equipment_class": payload.equipmentClass,
                 "evidence_scope": ["DOC-TX-REQ", "DOC-TX-AR", "DOC-TX-PO", "DOC-TX-VERIF", "DOC-TX-REL", "DOC-TX-FAT", "DOC-TX-ENGSIGN", "DOC-TX-INSP", "DOC-TX-MAINT", "DOC-TX-TEST", "DOC-TX-STOR", "DOC-TX-OWN", "DOC-TX-CONTRACT", "DOC-TX-CONSENT", "DOC-TX-FREIGHT", "DOC-TX-SVC", "DOC-TX-Q1"],
                 "policy_overrides": {"human_approval_impact_threshold": {"cost": 250000, "currency": "USD", "schedule_weeks": 4}},
-                "idempotency_key": f"ws-run-{uuid4().hex[:8]}",
+                "idempotency_key": run_key,
                 "required_on_site_date": on_site,
                 "decision_by_date": dec_by,
                 "as_of_date": as_of,
                 "priority": payload.priority,
             })
-            runs = [dict(r) for r in conn.execute("SELECT run_id, agent_id, status, started_at, finished_at FROM agent_runs ORDER BY rowid DESC LIMIT 6").fetchall()]
-            runs.reverse()
+            runs = _runs_for_workflow(conn, run_key, after_rowid=after_rowid)
+            agent_run_details = _agent_run_details(conn, run_key, after_rowid=after_rowid)
             resolved_ev = [raw_store.get_evidence(eid) for eid in rec_model.evidence_ids if raw_store.evidence_exists(eid)]
 
         rec_dict = rec_model.model_dump(mode="json")
@@ -1976,31 +2150,76 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
             "recommendation": rec_dict,
             "workspaceRecommendation": ws_rec,
             "agentRuns": runs,
+            "agentRunDetails": agent_run_details,
             "agents": _agent_catalog_with_runs(conn),
             "resolvedEvidence": [e for e in resolved_ev if e],
         }
 
-    @router.post("/historical/analyse")
+    @router.post("/historical/analyse", dependencies=[Depends(security.rate_limit("read"))])
     async def historical_analyse(payload: HistoricalAnalysePayload):
+        """Compute consumption baselines from actual completed project records.
+
+        Honours ``constructionType`` (filters comparable completed projects) and
+        ``sample`` (restricts to completed projects matching the selected type
+        when enabled). Confidence and per-project accuracy are derived from the
+        observed consumption records rather than hardcoded constants.
+        """
         _, _, conn = _ctx()
-        completed = [
+        area = float(payload.area)
+        if area <= 0:
+            raise HTTPException(422, detail={"code": "INVALID_AREA", "message": "area must be greater than zero"})
+        requested_type = (payload.constructionType or "").strip().lower()
+        all_completed = [
             _row_to_project(conn, r)
             for r in conn.execute("SELECT * FROM workspace_projects WHERE status = 'completed'").fetchall()
         ]
+        type_matched = [
+            p for p in all_completed
+            if not requested_type or p["constructionType"].lower() == requested_type
+        ]
+        # sample=True limits the comparison set to type-matched projects;
+        # sample=False uses every completed project but weights type matches first.
+        completed = type_matched if bool(payload.sample) and requested_type else (type_matched or all_completed)
         mat_rows = conn.execute("SELECT * FROM workspace_materials").fetchall()
-        area = float(payload.area)
+
+        def _project_accuracy(p: dict[str, Any]) -> int:
+            ratios = [
+                abs(float(m.get("consumed", 0)) - float(m.get("required", 0))) / max(1.0, float(m.get("required", 0)))
+                for m in p.get("materials", [])
+                if float(m.get("required", 0)) > 0
+            ]
+            if not ratios:
+                return 0
+            return max(0, min(100, round((1 - sum(ratios) / len(ratios)) * 100)))
+
+        comparable = []
+        for p in completed:
+            acc = _project_accuracy(p)
+            comparable.append({
+                "name": p["name"],
+                "area": p["area"],
+                "type": p["constructionType"],
+                "accuracy": acc,
+                "materialLines": len(p.get("materials", [])),
+                "typeMatched": not requested_type or p["constructionType"].lower() == requested_type,
+            })
+        weight_total = sum(max(1, c["accuracy"]) for c in comparable) or 1
+        for c in comparable:
+            c["weight"] = round(100 * max(1, c["accuracy"]) / weight_total, 1)
+
         materials_out = []
         for mat_name, (default_rate, rate_unit, _, _) in _MATERIAL_HIST_RATES.items():
             comp_rates = [
-                round(m["consumed"] / p["area"], 4)
+                round(float(m["consumed"]) / float(p["area"]), 4)
                 for p in completed
                 for m in p.get("materials", [])
-                if m["name"].lower() == mat_name.lower() and p["area"] > 0 and m.get("consumed", 0) > 0
+                if m["name"].lower() == mat_name.lower() and float(p["area"]) > 0 and float(m.get("consumed", 0)) > 0
             ]
-            rate = round(sum(comp_rates) / len(comp_rates), 4) if comp_rates else default_rate
+            observed = bool(comp_rates)
+            rate = round(sum(comp_rates) / len(comp_rates), 4) if observed else default_rate
             est = round(rate * area, 1)
             market_rate = _DEFAULT_MATERIAL_RATES.get(mat_name, 0.0)
-            unit = next((m["unit"] for m in mat_rows if m["name"] == mat_name), "units")
+            unit = next((m["unit"] for m in mat_rows if m["name"].lower() == mat_name.lower()), "units")
             materials_out.append({
                 "name": mat_name,
                 "unit": unit,
@@ -2012,17 +2231,22 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
                 "cost": round(est * market_rate),
                 "rangeLow": round(est * 0.94),
                 "rangeHigh": round(est * 1.08),
+                "evidenceBacked": observed,
             })
+        observed_lines = sum(1 for m in materials_out if m["evidenceBacked"])
+        confidence = min(95, 50 + len(comparable) * 8 + observed_lines * 3) if comparable and observed_lines else 45
         return {
             "generatedAt": _utc_now(),
             "area": area,
             "constructionType": payload.constructionType,
-            "comparableProjects": [{"name": p["name"], "area": p["area"], "type": p["constructionType"], "accuracy": 93, "weight": round(100 / max(1, len(completed)))} for p in completed],
+            "sample": bool(payload.sample),
+            "comparableProjects": comparable,
             "materials": materials_out,
-            "confidence": 91 if completed else 78,
+            "confidence": confidence,
+            "dataOrigin": "LIVE_WORKSPACE_RECORDS",
         }
 
-    @router.get("/waste/analyse")
+    @router.get("/waste/analyse", dependencies=[Depends(security.rate_limit("read"))])
     async def waste_analyse():
         _, _, conn = _ctx()
         rows = conn.execute("SELECT * FROM workspace_materials").fetchall()
@@ -2051,7 +2275,7 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         return {"records": records, "totalCostImpact": round(sum(r["costImpact"] for r in records), 2)}
 
 
-    @router.post("/waste/intelligence")
+    @router.post("/waste/intelligence", dependencies=[Depends(security.rate_limit("orchestration"))])
     async def waste_intelligence(payload: WasteIntelligencePayload):
         orch, _, conn = _ctx()
         req = _build_agent_request("waste_intelligence", payload.projectIds, conn=conn)
@@ -2061,7 +2285,7 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         return result
 
 
-    @router.post("/risk/assess")
+    @router.post("/risk/assess", dependencies=[Depends(security.rate_limit("orchestration"))])
     async def risk_assess(payload: RiskAssessPayload):
         if not payload.projectIds and not payload.equipmentIds:
             raise HTTPException(422, "At least one project_id or equipment_id is required")
@@ -2073,7 +2297,7 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         return result
 
 
-    @router.post("/construction/memory")
+    @router.post("/construction/memory", dependencies=[Depends(security.rate_limit("orchestration"))])
     async def construction_memory(payload: ConstructionMemoryPayload):
         orch, _, conn = _ctx()
         req = _build_agent_request("construction_memory", payload.projectIds, conn=conn)
@@ -2083,13 +2307,168 @@ def create_workspace_router(get_orchestrator: Any) -> APIRouter:
         return result
 
 
-    @router.get("/documents/{document_id}")
+    @router.get("/documents/{document_id}", dependencies=[Depends(security.rate_limit("read"))])
     async def get_document_meta(document_id: str):
         _, raw_store, _ = _ctx()
         doc = raw_store.get_document(document_id)
         if not doc:
             raise HTTPException(404, f"Document '{document_id}' not found")
         return {"document": doc}
+
+    @router.get("/reports", dependencies=[Depends(security.rate_limit("read"))])
+    async def get_reports():
+        """Derive report analytics strictly from live workspace records."""
+        _, _, conn = _ctx()
+        mat_rows = [dict(r) for r in conn.execute("SELECT * FROM workspace_materials").fetchall()]
+        proj_rows = [_row_to_project(conn, r) for r in conn.execute("SELECT * FROM workspace_projects").fetchall()]
+        transfers = [dict(r) for r in conn.execute("SELECT * FROM workspace_recovery_transfers").fetchall()]
+        rec_rows = [_row_to_recommendation(r) for r in conn.execute("SELECT * FROM workspace_recommendations").fetchall()]
+
+        month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+        def _month_key(value: str | None) -> str:
+            text = str(value or "")
+            if len(text) >= 7 and text[4] == "-":
+                return text[:7]
+            try:
+                dt = datetime.strptime(text[:11], "%d %b %Y")
+                return dt.strftime("%Y-%m")
+            except (ValueError, TypeError):
+                return ""
+
+        buckets: dict[str, dict[str, float]] = {}
+
+        def _bucket(key: str) -> dict[str, float]:
+            return buckets.setdefault(key, {"savings": 0.0, "avoided": 0.0, "transfers": 0.0, "waste": 0.0})
+
+        for t in transfers:
+            period = _month_key(t.get("decided_at") or t.get("created_at"))
+            if not period:
+                continue
+            b = _bucket(period)
+            b["transfers"] += 1
+            b["avoided"] += round(float(t.get("quantity") or 0) * float(t.get("rate") or 0), 2)
+        for rec in rec_rows:
+            if rec.get("status") != "approved":
+                continue
+            period = _month_key(rec.get("decidedAt") or rec.get("createdAt"))
+            if not period:
+                continue
+            _bucket(period)["savings"] += round(float(rec.get("savings") or 0), 2)
+
+        consumption: dict[str, float] = {}
+        for r in mat_rows:
+            name = r["name"]
+            consumption[name] = consumption.get(name, 0.0) + float(r.get("consumed_qty") or 0)
+            period = _month_key(r.get("last_updated"))
+            if period:
+                planned = float(r.get("required_qty") or 0)
+                actual = float(r.get("consumed_qty") or 0)
+                _bucket(period)["waste"] += round(max(0.0, actual - planned), 2)
+        total_consumption = sum(consumption.values()) or 1.0
+        palette = ["#2563EB", "#0EA5E9", "#F59E0B", "#16A34A", "#8B5CF6", "#EC4899"]
+        sorted_months = sorted(buckets)[-6:]
+        savings_by_month = [
+            {
+                "month": month_names[int(m[5:7]) - 1] if len(m) >= 7 else m,
+                "period": m,
+                "savings": round(buckets[m]["savings"], 2),
+                "avoided": round(buckets[m]["avoided"], 2),
+            }
+            for m in sorted_months
+        ]
+        recovery_summary = [
+            {"month": month_names[int(m[5:7]) - 1] if len(m) >= 7 else m, "transfers": int(buckets[m]["transfers"]), "value": round(buckets[m]["avoided"], 2)}
+            for m in sorted_months
+        ]
+        waste_trend = [
+            {"month": month_names[int(m[5:7]) - 1] if len(m) >= 7 else m, "waste": round(buckets[m]["waste"], 2), "target": 0}
+            for m in sorted_months
+        ]
+        purchase_history = [
+            {
+                "id": r["id"],
+                "date": r.get("last_updated"),
+                "supplier": r.get("supplier") or "Unspecified",
+                "material": r["name"],
+                "quantity": f"{r.get('purchased_qty') or 0:g} {r.get('unit') or ''}".strip(),
+                "amount": round(float(r.get("purchased_qty") or 0) * float(r.get("rate") or 0), 2),
+                "status": "Recorded",
+            }
+            for r in mat_rows
+            if float(r.get("purchased_qty") or 0) > 0
+        ][:50]
+        project_performance = []
+        for p in proj_rows:
+            ratios = [
+                abs(float(m.get("consumed", 0)) - float(m.get("required", 0))) / max(1.0, float(m.get("required", 0)))
+                for m in p.get("materials", [])
+                if float(m.get("required", 0)) > 0
+            ]
+            accuracy = round((1 - sum(ratios) / len(ratios)) * 100) if ratios else 0
+            project_performance.append({"name": p["name"], "planned": 100, "actual": max(0, min(100, accuracy))})
+        status_counts: dict[str, int] = {}
+        for rec in rec_rows:
+            key = str(rec.get("status") or "unknown").title()
+            status_counts[key] = status_counts.get(key, 0) + 1
+        return {
+            "generatedAt": _utc_now(),
+            "dataOrigin": "LIVE_WORKSPACE_RECORDS",
+            "synthetic": False,
+            "savingsByMonth": savings_by_month,
+            "purchaseHistory": purchase_history,
+            "consumptionByMaterial": [
+                {"name": k, "value": round(v / total_consumption * 100, 1), "quantity": round(v, 2), "color": palette[i % len(palette)]}
+                for i, (k, v) in enumerate(sorted(consumption.items(), key=lambda kv: -kv[1]))
+            ],
+            "recoverySummary": recovery_summary,
+            "projectPerformance": project_performance,
+            "wasteTrend": waste_trend,
+            "purchaseStatus": [{"name": k, "value": v, "color": "#94A3B8"} for k, v in sorted(status_counts.items())],
+            "totals": {
+                "projects": len(proj_rows),
+                "materialLines": len(mat_rows),
+                "transfers": len(transfers),
+                "recommendations": len(rec_rows),
+                "approvedRecommendations": sum(1 for r in rec_rows if r.get("status") == "approved"),
+            },
+        }
+
+    @router.get("/settings", dependencies=[Depends(security.rate_limit("read"))])
+    async def get_workspace_settings():
+        _, _, conn = _ctx()
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS workspace_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        row = conn.execute("SELECT value_json FROM workspace_settings WHERE key = 'workspace'").fetchone()
+        stored = json.loads(row[0]) if row else {}
+        return {
+            "settings": stored,
+            "persisted": row is not None,
+            "authenticationEnforced": security.auth_enforced(),
+            "demoResetAllowed": security.demo_reset_allowed(),
+        }
+
+    @router.put("/settings", dependencies=[Depends(security.rate_limit("mutation"))])
+    async def save_workspace_settings(payload: dict[str, Any], request: Request):
+        _, _, conn = _ctx()
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS workspace_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        existing_row = conn.execute("SELECT value_json FROM workspace_settings WHERE key = 'workspace'").fetchone()
+        merged = (json.loads(existing_row[0]) if existing_row else {})
+        safe_payload = {
+            k: v for k, v in payload.items()
+            if isinstance(k, str) and not any(tok in k.lower() for tok in ("secret", "password", "token", "key"))
+        }
+        merged.update(safe_payload)
+        conn.execute(
+            "INSERT OR REPLACE INTO workspace_settings (key, value_json, updated_at) VALUES ('workspace', ?, ?)",
+            (json.dumps(merged), _utc_now()),
+        )
+        _audit(conn, request, "SETTINGS_UPDATE", detail="workspace settings updated")
+        conn.commit()
+        return {"settings": merged, "persisted": True}
 
     return router
 

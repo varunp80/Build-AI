@@ -13,8 +13,10 @@ for _path in (_REPO_ROOT / "src", _REPO_ROOT, _REPO_ROOT / "backend"):
     if _path.exists() and str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, model_validator
 
 logger = logging.getLogger("buildcycle.api")
@@ -22,6 +24,7 @@ logger = logging.getLogger("buildcycle.api")
 from buildcycle.models import (
     FinalRecommendation,
 )
+from buildcycle.api import security
 from buildcycle.api.jira_integration import create_jira_router
 from buildcycle.api.workspace_service import (
     _row_to_project,
@@ -107,14 +110,11 @@ _DEFAULT_CORS_ORIGINS = (
 
 
 def _cors_config() -> tuple[list[str], str | None]:
-    raw = os.getenv("BUILDCYCLE_CORS_ORIGINS") or os.getenv("CORS_ALLOW_ORIGINS") or _DEFAULT_CORS_ORIGINS
-    origins = [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
-    origin_regex = os.getenv("BUILDCYCLE_CORS_ORIGIN_REGEX", r"^https://.*\.vercel\.app$").strip() or None
-    if "*" in origins:
-        # Echo exact Origin header when credentials are enabled rather than emitting wildcard '*'.
-        origins = []
-        origin_regex = ".*"
-    return origins, origin_regex
+    # Never allow a wildcard origin regex when allow_credentials=True.
+    origins, regex = security.sanitized_cors_config()
+    if not origins and not (os.getenv("BUILDCYCLE_CORS_ORIGINS") or os.getenv("CORS_ALLOW_ORIGINS")):
+        origins = [o.strip().rstrip("/") for o in _DEFAULT_CORS_ORIGINS.split(",") if o.strip()]
+    return origins, regex
 
 
 @asynccontextmanager
@@ -160,11 +160,75 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def security_audit_middleware(request: Request, call_next):
+    response = await call_next(request)
+    if request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"} and (
+        response.status_code < 400 or response.status_code in {401, 403, 429}
+    ):
+        try:
+            orch = _require_orchestrator()
+            conn = orch.invoke.raw_store.conn
+            token = request.headers.get("authorization", "")
+            subject = "browser-session" if security.verify_session_token(token[7:].strip() if token.lower().startswith("bearer ") else "") else "operator"
+            security.log_security_event(
+                conn,
+                "REST_MUTATION",
+                request.url.path,
+                subject,
+                str(response.status_code),
+                request.method.upper(),
+            )
+        except Exception as exc:  # pragma: no cover - audit must never break requests
+            logger.debug("Security audit middleware skipped: %s", security.sanitize_detail(exc))
+    return response
+
+
+@app.exception_handler(Exception)
+async def sanitized_server_error_handler(request: Request, exc: Exception):
+    logger.error("Unhandled API error on %s: %s", request.url.path, security.sanitize_detail(exc))
+    return security.security_error(500, "INTERNAL_ERROR", "An unexpected server error occurred")
+
+
+@app.exception_handler(RequestValidationError)
+async def sanitized_validation_handler(request: Request, exc: RequestValidationError):
+    errors = [
+        {"field": ".".join(str(p) for p in err.get("loc", [])), "message": security.sanitize_detail(err.get("msg", ""))}
+        for err in exc.errors()[:8]
+    ]
+    return JSONResponse(status_code=422, content={"detail": {"code": "VALIDATION_ERROR", "message": "Request validation failed", "errors": errors}})
+
+
+class SessionLoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/api/v1/auth/session", dependencies=[Depends(security.rate_limit("auth"))])
+async def create_browser_session(payload: SessionLoginRequest):
+    """Issue an HMAC-signed browser session token (separate from Forge auth)."""
+    result = security.authenticate_operator(payload.username, payload.password)
+    if not result or not result["configured"]:
+        raise HTTPException(
+            503,
+            detail={"code": "SESSION_AUTH_NOT_CONFIGURED", "message": "Browser operator authentication is not configured on this backend"},
+        )
+    if not result["authenticated"]:
+        raise HTTPException(401, detail={"code": "INVALID_CREDENTIALS", "message": "Invalid operator credentials"})
+    token = security.create_session_token(payload.username.strip())
+    return {"token": token, "tokenType": "bearer", "subject": payload.username.strip(), "scope": "browser"}
+
+
 app.include_router(create_workspace_router(_require_orchestrator))
 app.include_router(create_jira_router(_require_orchestrator))
 
 
-@app.post("/api/v1/equipment/decide", response_model=OrchestrateResponse)
+@app.post(
+    "/api/v1/equipment/decide",
+    response_model=OrchestrateResponse,
+    dependencies=[Depends(security.require_workspace_auth), Depends(security.rate_limit("orchestration"))],
+)
 async def orchestrate_decision(request: OrchestrateRequest):
     """Main endpoint: run full orchestration and return recommendation."""
     orch = _require_orchestrator()

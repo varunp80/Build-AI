@@ -108,6 +108,34 @@ class Orchestrator:
             for r in results
         ]
 
+    def _record_skip(self, state: OrchestratorState, agent_id: str, reason: str) -> None:
+        """Persist an explicit SKIPPED agent run so conditional skips are never shown as success."""
+        raw_store = getattr(self.invoke, "raw_store", None)
+        if raw_store is None:
+            return
+        try:
+            from backend.app.audit.service import save_agent_run
+            import hashlib
+
+            idem = f"SKIP-{state.request_id}-{agent_id}-{hashlib.sha256(reason.encode()).hexdigest()[:8]}"
+            save_agent_run(
+                raw_store.conn,
+                task_id=state.request_id,
+                correlation_id=state.request_id,
+                agent_id=agent_id,
+                idempotency_key=idem,
+                args_hash=hashlib.sha256(reason.encode()).hexdigest(),
+                prompt_hash="",
+                model_id="deterministic",
+                request_obj={"agent_id": agent_id, "conditional_skip": True},
+                result_obj={"status": "SKIPPED", "reason": reason},
+                status="SKIPPED",
+                error_obj=None,
+                orchestration_run_id=state.request_id,
+            )
+        except Exception:  # pragma: no cover - audit must never break orchestration
+            pass
+
     def run(self, input_data: dict) -> FinalRecommendation:
         """Execute the full orchestration flow."""
         request_id = input_data.get("idempotency_key", f"req-{uuid4().hex[:8]}")
@@ -512,6 +540,12 @@ class Orchestrator:
             existence = candidate.get("existence_status")
             if existence == "REFUTED":
                 self._log(state, "SHORT_CIRCUIT", f"{eq_id} G1 FAIL - skipping remaining gates")
+                for skipped_agent in ("assess_interoperability", "assess_condition", "assess_transfer_authorization"):
+                    self._record_skip(
+                        state,
+                        skipped_agent,
+                        f"Candidate {eq_id} short-circuited: existence_status=REFUTED (G1 FAIL)",
+                    )
                 continue
 
             # Run three agents in parallel
@@ -524,12 +558,18 @@ class Orchestrator:
             for (agent_name, _), result in zip(agents_to_run, results):
                 state.agent_results[f"{agent_name}-{eq_id}"] = AgentResult(**result) if isinstance(result, dict) else result
 
+        if not state.candidates:
+            for skipped_agent in ("assess_interoperability", "assess_condition", "assess_transfer_authorization"):
+                self._record_skip(state, skipped_agent, "No qualifying discovered candidate with equipment_id")
+
         # Also assess procurement G2
         if quotation_ids:
             for quo_id in quotation_ids[:1]:  # Assess first quotation for baseline
                 interop_req = self._build_interop_request(state, quo_id, mandatory_items, req_items, is_quotation=True)
                 result = self.invoke("assess_interoperability", interop_req.model_dump())
                 state.agent_results[f"assess_interoperability-QUO-{quo_id}"] = AgentResult(**result) if isinstance(result, dict) else result
+        else:
+            self._record_skip(state, "assess_interoperability", "No supplier quotations available for quotation interop assessment")
 
     def _build_interop_request(self, state: OrchestratorState, eq_id: str, mandatory_items: list, req_items: list, is_quotation: bool = False) -> AgentRequest:
         # Get pre-computed comparison bundle

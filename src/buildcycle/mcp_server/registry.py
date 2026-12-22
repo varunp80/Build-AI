@@ -4,7 +4,7 @@ Registers two groups with the dispatcher:
 
 * the deterministic services from :mod:`buildcycle.tools.deterministic`, bound to
   the store;
-* the five specialist agents, each of which runs through the shared wrapper when
+* the eight registered specialist agents, each of which runs through the shared wrapper when
   ``_use_wrapper`` is true, or its deterministic implementation otherwise.
 
 The deterministic implementations are the offline/replay path used by tests and
@@ -150,7 +150,7 @@ def register_dev2_tools(
     store: InMemoryStore | None = None,
     store_for_wrapper: bool = True,
 ) -> dict[str, SpecialistAgentWrapper]:
-    """Register deterministic tools and all five agents on a dispatcher."""
+    """Register deterministic tools and all eight agents on a dispatcher."""
     store = store or InMemoryStore()
     wrappers: dict[str, SpecialistAgentWrapper] = {}
     # Idempotency is enforced for both the deterministic and live-model paths.

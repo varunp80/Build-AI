@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from buildcycle.api.main import app
+from buildcycle.mcp_server.registry import AGENT_RUNNERS
 
 
 def test_workspace_bootstrap_project_leftover_and_requirement_calculation(tmp_path, monkeypatch):
@@ -21,7 +22,11 @@ def test_workspace_bootstrap_project_leftover_and_requirement_calculation(tmp_pa
         assert boot.status_code == 200
         data = boot.json()
         assert len(data["projects"]) >= 4
-        assert len(data["agents"]) == 5
+        assert {agent["id"] for agent in data["agents"]} == set(AGENT_RUNNERS)
+        assert len(data["agents"]) == 8
+        assert all(agent["status"] == "Registered" for agent in data["agents"])
+        assert all(agent["successRate"] is None for agent in data["agents"])
+        assert all(agent["lastExecution"] is None for agent in data["agents"])
 
         # 2. Seeded Project Alpha has 40 bags leftover Cement -> 500 required = 460 purchase
         calc_initial = client.post(
@@ -444,6 +449,184 @@ def test_production_cors_and_root_health_endpoints(tmp_path, monkeypatch):
         actual = client.get("/api/v1/workspace/bootstrap", headers={"Origin": vercel_origin})
         assert actual.status_code == 200
         assert actual.headers.get("access-control-allow-origin") == vercel_origin
+
+
+def test_manual_recommendation_requires_gate_evidence_before_approval(tmp_path, monkeypatch):
+    """Ungated manual/demo recommendations must not bypass the 409 safety gate."""
+    db_path = tmp_path / "workspace_ungated.db"
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BUILDCYCLE_SEED_WORKSPACE", "true")
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/v1/recommendations",
+            json={"title": "Demo — ungated draft", "type": "Material"},
+        )
+        assert created.status_code == 200
+        rec = created.json()["recommendation"]
+        assert rec["optionTier"] is None
+
+        blocked = client.post(
+            f"/api/v1/recommendations/{rec['id']}/decision",
+            json={"decision": "approved"},
+        )
+        assert blocked.status_code == 409
+        assert "no recorded gate evidence" in blocked.json()["detail"].lower()
+
+        # Rejection and review remain available for ungated drafts.
+        reviewed = client.post(
+            f"/api/v1/recommendations/{rec['id']}/decision",
+            json={"decision": "review", "note": "Needs gate evidence"},
+        )
+        assert reviewed.status_code == 200
+        assert reviewed.json()["recommendation"]["status"] == "review"
+
+
+def test_workflow_agent_runs_are_scoped_to_current_execution(tmp_path, monkeypatch):
+    """Each /workflows/run response must only include agentRuns from that execution."""
+    db_path = tmp_path / "workspace_scoped_runs.db"
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BUILDCYCLE_SEED_WORKSPACE", "true")
+
+    expected_keys = {"run_id", "agent_id", "status", "started_at", "finished_at"}
+
+    with TestClient(app) as client:
+        first = client.post("/api/v1/workflows/run", json={})
+        assert first.status_code == 200
+        first_runs = first.json()["agentRuns"]
+        assert len(first_runs) >= 8
+        assert {r["agent_id"] for r in first_runs} == set(AGENT_RUNNERS)
+        assert all(set(r.keys()) == expected_keys for r in first_runs)
+        first_ids = {r["run_id"] for r in first_runs}
+
+        # Interleave a standalone specialist call so unrelated runs sit between workflows.
+        risk_res = client.post("/api/v1/risk/assess", json={"projectIds": ["prj-beta"]})
+        assert risk_res.status_code == 200
+
+        second = client.post("/api/v1/workflows/run", json={})
+        assert second.status_code == 200
+        second_runs = second.json()["agentRuns"]
+        assert len(second_runs) >= 8
+        assert {r["agent_id"] for r in second_runs} == set(AGENT_RUNNERS)
+        assert all(set(r.keys()) == expected_keys for r in second_runs)
+        second_ids = {r["run_id"] for r in second_runs}
+
+        assert first_ids.isdisjoint(second_ids)
+
+        # Scenario runs in isolated temp DBs must also return only their own run rows.
+        sc_res = client.post("/api/v1/workflows/run", json={"scenario": "B"})
+        assert sc_res.status_code == 200
+        sc_runs = sc_res.json()["agentRuns"]
+        assert len(sc_runs) > 0
+        assert all(set(r.keys()) == expected_keys for r in sc_runs)
+
+
+def test_direct_recommendation_cannot_self_certify_pass_gates(tmp_path, monkeypatch):
+    """Direct POST /api/v1/recommendations callers must not bypass gate provenance checks."""
+    import json
+    import sqlite3
+
+    db_path = tmp_path / "workspace_provenance.db"
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BUILDCYCLE_SEED_WORKSPACE", "true")
+
+    with TestClient(app) as client:
+        # Obtain one real stored evidence ID from a genuine workflow run.
+        wf = client.post("/api/v1/workflows/run", json={}).json()
+        real_ev_id = wf["resolvedEvidence"][0]["evidence_id"]
+
+        # 1. String-valued synthetic PASS gates with no evidence -> UNVERIFIED, approve 409.
+        r1 = client.post(
+            "/api/v1/recommendations",
+            json={
+                "title": "Synthetic string PASS",
+                "type": "Procurement",
+                "gates": {"G1_AVAILABILITY": "PASS"},
+            },
+        )
+        assert r1.status_code == 200
+        rec1 = r1.json()["recommendation"]
+        assert rec1["optionTier"] == "UNVERIFIED"
+        b1 = client.post(f"/api/v1/recommendations/{rec1['id']}/decision", json={"decision": "approved"})
+        assert b1.status_code == 409
+        assert "unverified" in b1.json()["detail"].lower()
+
+        # 2. Dict-valued PASS gate with fabricated evidence ID -> UNVERIFIED, approve 409.
+        r2 = client.post(
+            "/api/v1/recommendations",
+            json={
+                "title": "Synthetic fake EV PASS",
+                "type": "Recovery",
+                "gates": {"G1_AVAILABILITY": {"status": "PASS", "evidence_ids": ["EV-FAKE-999"]}},
+            },
+        )
+        assert r2.status_code == 200
+        rec2 = r2.json()["recommendation"]
+        assert rec2["optionTier"] == "UNVERIFIED"
+        b2 = client.post(f"/api/v1/recommendations/{rec2['id']}/decision", json={"decision": "approved"})
+        assert b2.status_code == 409
+
+        # 3. Direct POST referencing a real EV-* ID still lacks orchestrator provenance -> 409.
+        r3 = client.post(
+            "/api/v1/recommendations",
+            json={
+                "title": "Direct POST with real EV ID",
+                "type": "Recovery",
+                "gates": {"G1_AVAILABILITY": {"status": "PASS", "evidence_ids": [real_ev_id]}},
+                "evidenceIds": [real_ev_id],
+            },
+        )
+        assert r3.status_code == 200
+        rec3 = r3.json()["recommendation"]
+        assert rec3["optionTier"] == "UNVERIFIED"
+        b3 = client.post(f"/api/v1/recommendations/{rec3['id']}/decision", json={"decision": "approved"})
+        assert b3.status_code == 409
+
+        # 4. Defense in depth: even if a DB row is tampered to CLEARED + raw_recommendation_json,
+        # missing or unknown per-gate evidence IDs must still block approval with 409.
+        conn = sqlite3.connect(str(db_path))
+        conn.execute(
+            "UPDATE workspace_recommendations SET option_tier = 'CLEARED', raw_recommendation_json = ? WHERE id = ?",
+            (json.dumps({"recommendation_id": rec2["id"]}), rec2["id"]),
+        )
+        conn.execute(
+            "UPDATE workspace_recommendations SET option_tier = 'CLEARED' WHERE id = ?",
+            (rec1["id"],),
+        )
+        conn.commit()
+        conn.close()
+
+        t1 = client.post(f"/api/v1/recommendations/{rec1['id']}/decision", json={"decision": "approved"})
+        assert t1.status_code == 409
+        assert "orchestrator" in t1.json()["detail"].lower()
+
+        t2 = client.post(f"/api/v1/recommendations/{rec2['id']}/decision", json={"decision": "approved"})
+        assert t2.status_code == 409
+        assert "ev-fake-999" in t2.json()["detail"].lower()
+
+        # 5. Unknown gate status must classify as CONDITIONAL and block approval with 409.
+        r5 = client.post(
+            "/api/v1/recommendations",
+            json={
+                "title": "Unknown gate status",
+                "type": "Waste",
+                "gates": {"G1_AVAILABILITY": "MAYBE"},
+            },
+        )
+        assert r5.status_code == 200
+        rec5 = r5.json()["recommendation"]
+        assert rec5["optionTier"] == "CONDITIONAL"
+        assert client.post(f"/api/v1/recommendations/{rec5['id']}/decision", json={"decision": "approved"}).status_code == 409
+
+        # Human review and reject remain available.
+        assert client.post(
+            f"/api/v1/recommendations/{rec1['id']}/decision",
+            json={"decision": "review", "note": "Requires orchestrator evaluation"},
+        ).status_code == 200
+        assert client.post(
+            f"/api/v1/recommendations/{rec2['id']}/decision",
+            json={"decision": "rejected", "note": "Invalid evidence reference"},
+        ).status_code == 200
 
 
 def test_bootstrap_and_health_never_expose_database_credentials(tmp_path, monkeypatch):
