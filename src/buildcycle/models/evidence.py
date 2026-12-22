@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from buildcycle.models.primitives import (
     AssessmentState,
@@ -217,7 +217,7 @@ class FinalRecommendation(BaseModel):
     project_ids: list[ProjectId] = Field(default_factory=list)
     supplier_ids: list[SupplierId] = Field(default_factory=list)
     rationale: str
-    option_assessments: list[OptionAssessment] = Field(min_length=1)
+    option_assessments: list[OptionAssessment] = Field(default_factory=list)
     ranked_option_ids: list[str] = Field(default_factory=list)
     lowest_cost_option_id: str | None = None
     weakest_dimension: WeakestDimension
@@ -247,4 +247,18 @@ class FinalRecommendation(BaseModel):
     agent_contributions: list[dict] | None = None
     # Technical validation summary across G1-G4 gates.
     technical_validation_summary: dict | None = None
+
+    @model_validator(mode="after")
+    def _validate_option_assessments(self) -> "FinalRecommendation":
+        if not self.option_assessments:
+            if (
+                self.decision != Decision.INSUFFICIENT_INFORMATION
+                or self.recommended_option_id is not None
+                or self.proposed_action is not None
+                or not self.no_action_authorised
+            ):
+                raise ValueError(
+                    "option_assessments must contain at least 1 item unless decision is INSUFFICIENT_INFORMATION with no action authorised"
+                )
+        return self
     model_config = {"extra": "forbid"}

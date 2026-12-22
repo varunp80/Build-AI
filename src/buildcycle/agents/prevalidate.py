@@ -67,9 +67,12 @@ def _err(path: str, problem: str, received=None) -> dict:
 
 def prevalidate_discover_assets(req: AgentRequest) -> list[dict[str, str]]:
     errs = []
-    dc = (req.constraints.demand_filter.equipment_class if req.constraints.demand_filter else None)
-    if not dc:
-        errs.append(_err("constraints.demand_filter.equipment_class", "required", dc))
+    if req.constraints.demand_filter is None:
+        errs.append(_err("constraints.demand_filter", "required", None))
+    else:
+        dc = req.constraints.demand_filter.equipment_class
+        if dc is not None and not str(dc).strip():
+            errs.append(_err("constraints.demand_filter.equipment_class", "must be non-empty when provided", dc))
     if req.option_type not in {"NONE", "REUSE", "TRANSFER_AND_REUSE", "REFURBISH_AND_REUSE", "PROCURE_NEW"}:
         errs.append(_err("option_type", "invalid option_type", req.option_type))
     if req.constraints.physical_verification_max_age_days is None:

@@ -216,7 +216,7 @@ class Orchestrator:
         draft_req = {
             "requirement_id": f"REQ-{intake['receiving_project_id']}-DRAFT",
             "project_id": intake["receiving_project_id"],
-            "equipment_class": intake.get("equipment_class", "MV_SWITCHGEAR"),
+            "equipment_class": intake.get("equipment_class"),
             "items": [],
             "required_on_site_date": intake.get("required_on_site_date"),
             "decision_by_date": intake.get("decision_by_date"),
@@ -1489,6 +1489,15 @@ class Orchestrator:
             run_log_id=state.request_id,
             data_origins=[DataOrigin.SYNTHETIC]
         )
+
+        if not ranked:
+            if not req.get("equipment_class"):
+                missing_eq_msg = "Missing equipment_class in project requirement; cross-site asset discovery could not be scoped."
+                if missing_eq_msg not in rec.outstanding_risks:
+                    rec.outstanding_risks.append(missing_eq_msg)
+            no_opts_msg = "No candidate equipment or supplier quotations were available for option assessment; no action is authorised."
+            if no_opts_msg not in rec.outstanding_risks:
+                rec.outstanding_risks.append(no_opts_msg)
 
         # ---- Unified Construction Intelligence Engine (Stage 4) ----
         # Integrate all 8 agents into a structured final recommendation.

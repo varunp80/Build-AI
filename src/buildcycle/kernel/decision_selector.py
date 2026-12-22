@@ -26,6 +26,16 @@ class DecisionContext:
 def select_decision(ctx: DecisionContext) -> tuple[Decision, OptionType | None, str | None, list[RequiredApproval], list[ParallelResolutionPlan], Any]:
     """Main decision selection per Section 11 with A2 amendments."""
 
+    if not ctx.ranked_options:
+        return (
+            Decision.INSUFFICIENT_INFORMATION,
+            None,
+            None,
+            [],
+            _build_parallel_resolution(ctx),
+            None,
+        )
+
     # Rule 1: Check for CLEARED options
     cleared = [o for o in ctx.ranked_options if compute_tier(o) == "CLEARED"]
     if cleared:

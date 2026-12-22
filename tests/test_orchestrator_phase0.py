@@ -133,13 +133,13 @@ def test_phase_intake_with_mock_invoker_without_workspace_conn():
 
 def test_run_with_workspace_project_continues_past_intake(orchestrator):
     captured = {}
-    original_failure = orchestrator._build_failure_recommendation
+    original_decide = orchestrator._phase_decide
 
-    def capture_phases(state, error):
+    def capture_phases(state):
         captured["phases"] = [entry["phase"] for entry in state.run_log]
-        return original_failure(state, error)
+        return original_decide(state)
 
-    orchestrator._build_failure_recommendation = capture_phases
+    orchestrator._phase_decide = capture_phases
     recommendation = orchestrator.run({
         "request_text": "Evaluate leftover cement reuse",
         "receiving_project_id": "prj-beta",
@@ -151,9 +151,11 @@ def test_run_with_workspace_project_continues_past_intake(orchestrator):
     assert "REQUIREMENT" in phases
     assert "DISCOVERY" in phases
     assert "DECIDE" in phases
-    assert "Orchestration failed: Project prj-beta not found" not in recommendation.rationale
+    assert "Orchestration failed" not in recommendation.rationale
     assert recommendation.request_id == "req-workspace-intake"
-    assert recommendation.option_assessments[0].project_id == "PRJ-UNKNOWN"
+    assert recommendation.decision.value == "INSUFFICIENT_INFORMATION"
+    assert recommendation.option_assessments == []
+    assert recommendation.no_action_authorised is True
 
 
 def test_run_missing_project_still_returns_failure_recommendation(orchestrator):

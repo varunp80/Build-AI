@@ -29,12 +29,6 @@ async def run_discover_assets(request: dict[str, Any], tool_ctx) -> dict[str, An
         filters["excluded_project_ids"] = sorted(excluded)
 
     equipment_records: list[dict[str, Any]] = []
-    try:
-        search = await tool_ctx.call("search_records", {"entity_type": "Equipment", "filters": filters, "limit": 100})
-        equipment_records = search.get("records", [])
-    except Exception as exc:  # noqa: BLE001
-        errors.append(_tool_error("search_records", exc))
-
     candidates: list[dict[str, Any]] = []
     findings: list[dict[str, Any]] = []
     checked: list[dict[str, Any]] = []
@@ -45,6 +39,38 @@ async def run_discover_assets(request: dict[str, Any], tool_ctx) -> dict[str, An
     missing_information: list[dict[str, Any]] = []
     reconciliation_report: dict[str, Any] = {}
     unmatched_leads: list[str] = []
+
+    if not equipment_class:
+        not_checked.append(
+            not_checked_item(
+                "G1_DISCOVERY_SCOPE",
+                "Cross-site equipment discovery skipped because equipment_class is missing.",
+                "NOT_PROVIDED_IN_REQUEST",
+                missing_item="equipment_class",
+            )
+        )
+        missing_information.append(
+            {
+                "item": "equipment_class not specified in requirement or demand_filter; cannot safely match cross-site equipment.",
+                "needed_for": "G1_AVAILABILITY",
+                "suggested_source": "PROJECT_MANAGER",
+            }
+        )
+        handoffs.append(
+            {
+                "reason_code": "REQUIREMENT_CONFIRMATION",
+                "suggested_role": "PROJECT_MANAGER",
+                "suggested_agent": None,
+                "question": "Specify the required equipment_class before running cross-site equipment discovery.",
+                "evidence_ids": [],
+            }
+        )
+    else:
+        try:
+            search = await tool_ctx.call("search_records", {"entity_type": "Equipment", "filters": filters, "limit": 100})
+            equipment_records = search.get("records", [])
+        except Exception as exc:  # noqa: BLE001
+            errors.append(_tool_error("search_records", exc))
 
     for equipment in equipment_records:
         equipment_id = equipment.get("equipment_id")
