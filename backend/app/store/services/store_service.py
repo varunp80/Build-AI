@@ -47,6 +47,8 @@ class BuildCycleStore:
         auto_init: bool = True,
         conn: sqlite3.Connection | None = None,
     ) -> None:
+        from app.database.connection import connection_lock
+
         self.db_path = str(db_path)
         if conn is not None:
             self.conn = conn
@@ -55,6 +57,7 @@ class BuildCycleStore:
         else:
             from app.database.connection import open_database_connection
             self.conn = open_database_connection(self.db_path)
+        self._db_lock = connection_lock(self.conn)
 
     def close(self) -> None:
         self.conn.close()
@@ -69,34 +72,36 @@ class BuildCycleStore:
         orchestration_run_id: str | None = None,
     ) -> Any:
         if caller is None:
-            return fn()
+            with self._db_lock:
+                return fn()
         enforce_caller_boundary(caller, tool)
         t0 = time.perf_counter()
-        try:
-            out = fn()
-            dur_ms = int((time.perf_counter() - t0) * 1000)
-            record_tool_call(
-                self.conn,
-                caller=caller,
-                tool=tool,
-                args=args,
-                status="OK",
-                duration_ms=dur_ms,
-                orchestration_run_id=orchestration_run_id,
-            )
-            return out
-        except Exception:
-            dur_ms = int((time.perf_counter() - t0) * 1000)
-            record_tool_call(
-                self.conn,
-                caller=caller,
-                tool=tool,
-                args=args,
-                status="ERROR",
-                duration_ms=dur_ms,
-                orchestration_run_id=orchestration_run_id,
-            )
-            raise
+        with self._db_lock:
+            try:
+                out = fn()
+                dur_ms = int((time.perf_counter() - t0) * 1000)
+                record_tool_call(
+                    self.conn,
+                    caller=caller,
+                    tool=tool,
+                    args=args,
+                    status="OK",
+                    duration_ms=dur_ms,
+                    orchestration_run_id=orchestration_run_id,
+                )
+                return out
+            except Exception:
+                dur_ms = int((time.perf_counter() - t0) * 1000)
+                record_tool_call(
+                    self.conn,
+                    caller=caller,
+                    tool=tool,
+                    args=args,
+                    status="ERROR",
+                    duration_ms=dur_ms,
+                    orchestration_run_id=orchestration_run_id,
+                )
+                raise
 
     # --- Internal helpers for store-backed invariant checks ---
     def evidence_exists(self, evidence_id: str) -> bool:

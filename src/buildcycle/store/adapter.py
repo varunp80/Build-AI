@@ -122,20 +122,20 @@ class BuildCycleStoreAdapter:
 
     def _sync_documents_from_db(self) -> None:
         """Load documents from SQLite into in-memory cache."""
-        rows = self._execute(
+        rows = self._fetchall(
             "SELECT document_id, doc_type, tier, reliability, data_origin, issuer, issued_at, "
             "document_version, content_hash, signed, observed_in_person, verifier_json, uri, registered_at "
             "FROM documents"
-        ).fetchall()
+        )
         for row in rows:
             doc = self._row_to_document(row)
             self.documents[doc.document_id] = doc
 
     def _sync_evidence_from_db(self) -> None:
         """Load evidence from SQLite into in-memory cache."""
-        rows = self._execute(
+        rows = self._fetchall(
             "SELECT evidence_id, body_json FROM evidence"
-        ).fetchall()
+        )
         for row in rows:
             self._evidence[row[0]] = json.loads(row[1])
             # Rebuild _evidence_key for idempotency
@@ -145,9 +145,9 @@ class BuildCycleStoreAdapter:
 
     def _sync_records_from_db(self) -> None:
         """Load records from SQLite into in-memory cache."""
-        rows = self._execute(
+        rows = self._fetchall(
             "SELECT entity_type, entity_id, body_json FROM entities_current"
-        ).fetchall()
+        )
         for row in rows:
             record = json.loads(row[2])
             entity_type = row[0]
@@ -172,6 +172,16 @@ class BuildCycleStoreAdapter:
         """
         with self._db_lock:
             return self.conn.execute(sql, params)
+
+    def _fetchall(self, sql: str, params: tuple = ()) -> list[Any]:
+        """Execute a SELECT and materialize all rows under `_db_lock`."""
+        with self._db_lock:
+            return self.conn.execute(sql, params).fetchall()
+
+    def _fetchone(self, sql: str, params: tuple = ()) -> Any:
+        """Execute a SELECT and materialize one row under `_db_lock`."""
+        with self._db_lock:
+            return self.conn.execute(sql, params).fetchone()
 
     # ------------------------------------------------------------------
     # Documents and evidence (Dev 2 interface)
@@ -497,10 +507,10 @@ class BuildCycleStoreAdapter:
             raise StoreValidationError(str(exc)) from exc
 
     def record_exists(self, entity_type: str, entity_id: str) -> bool:
-        row = self._execute(
+        row = self._fetchone(
             "SELECT 1 FROM entities_current WHERE entity_type = ? AND entity_id = ?",
             (entity_type, entity_id),
-        ).fetchone()
+        )
         return row is not None
 
     def search_records(
@@ -513,10 +523,10 @@ class BuildCycleStoreAdapter:
         if limit < 1 or limit > 100:
             raise StoreValidationError("limit must be between 1 and 100")
         filters = filters or {}
-        rows = self._execute(
+        rows = self._fetchall(
             "SELECT body_json FROM entities_current WHERE entity_type = ? ORDER BY entity_id ASC",
             (entity_type,),
-        ).fetchall()
+        )
         matches: list[dict[str, Any]] = []
         for row in rows:
             record = json.loads(row[0])
@@ -533,10 +543,10 @@ class BuildCycleStoreAdapter:
         return StoreSearchResult(records=page, next_cursor=next_cursor, total_estimate=len(matches))
 
     def find_by_field(self, entity_type: str, field: str, value: Any) -> list[dict[str, Any]]:
-        rows = self._execute(
+        rows = self._fetchall(
             "SELECT body_json FROM entities_current WHERE entity_type = ? ORDER BY entity_id ASC",
             (entity_type,),
-        ).fetchall()
+        )
         out = []
         for row in rows:
             rec = json.loads(row[0])
