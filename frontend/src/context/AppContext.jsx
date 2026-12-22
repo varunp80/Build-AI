@@ -4,6 +4,7 @@ import { createDemoDataset, applyDemoAction, DEMO_DATA_ORIGIN } from '../data/de
 import { api, API_BASE_URL, IS_LOCALHOST_API_IN_PROD } from '../services/api';
 import { normalizeActivities, normalizeEvidenceDetail } from '../utils/adapters';
 import { extractDbMetadata, formatDbStatus } from '../utils/dbStatus';
+import { SESSION_STATES, enterTransitionMode, performLogin } from '../utils/authSession';
 import { agentCompleteness } from '../utils/agentStatus';
 
 const PREFS_KEY = 'buildcycle.ui.prefs.v1';
@@ -106,6 +107,7 @@ export function AppProvider({ children }) {
   const [apiError, setApiError] = useState(null);
   const [settingsOrigin, setSettingsOrigin] = useState('LOCAL');
   const [settingsPersisted, setSettingsPersisted] = useState(false);
+  const [authenticationEnforced, setAuthenticationEnforced] = useState(null);
 
   const [notifications, setNotifications] = useState(prefs?.notifications || initialNotifications);
   const [settings, setSettings] = useState(prefs?.settings || defaultSettings);
@@ -115,8 +117,19 @@ export function AppProvider({ children }) {
   const [token, setToken] = useState(() => {
     try { return localStorage.getItem(SESSION_TOKEN_KEY) || null; } catch { return null; }
   });
+  const [transitionSession, setTransitionSession] = useState(() => {
+    try { return localStorage.getItem('buildcycle.transitionSession') === '1'; } catch { return false; }
+  });
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
-    try { return Boolean(localStorage.getItem(SESSION_TOKEN_KEY) || localStorage.getItem('buildcycle.demoSession')); } catch { return false; }
+    try {
+      return Boolean(
+        localStorage.getItem(SESSION_TOKEN_KEY) ||
+        localStorage.getItem('buildcycle.demoSession') ||
+        localStorage.getItem('buildcycle.transitionSession'),
+      );
+    } catch {
+      return false;
+    }
   });
 
   const demoStateRef = useRef(null);
@@ -335,6 +348,9 @@ export function AppProvider({ children }) {
           if (res.data?.settings) setSettings((prev) => ({ ...prev, ...res.data.settings }));
           setSettingsOrigin('LIVE_BACKEND');
           setSettingsPersisted(Boolean(res.data?.persisted));
+          if (typeof res.data?.authenticationEnforced === 'boolean') {
+            setAuthenticationEnforced(res.data.authenticationEnforced);
+          }
         })
         .catch((err) => { console.error('[Nexus Cycle] Failed to load settings:', err); });
       return mergedData;
@@ -805,47 +821,80 @@ export function AppProvider({ children }) {
   }, [addToast, demoMode, runDemoAction, settings]);
 
   const login = useCallback(async (credentials) => {
-    const { username, password } = credentials || {};
-    if (!username || !password) {
-      addToast('error', 'Login failed', 'Username and password are required.');
-      return false;
+    const result = await performLogin({
+      demoMode,
+      username: credentials?.username,
+      password: credentials?.password,
+      createSession: (payload) => api.auth.createSession(payload),
+      onDemoSession: (cleanUser) => {
+        try {
+          localStorage.setItem('buildcycle.demoSession', '1');
+          localStorage.removeItem('buildcycle.transitionSession');
+        } catch { /* ignore */ }
+        setToken(null);
+        setTransitionSession(false);
+        setIsAuthenticated(true);
+        setUserState((prev) => ({ ...prev, name: cleanUser, role: 'Demo Workspace User' }));
+        addToast('success', 'Demo session started', 'Offline Demo Mode session. No backend authentication is performed.');
+      },
+      onLiveSession: (cleanUser, newToken) => {
+        try {
+          localStorage.setItem(SESSION_TOKEN_KEY, newToken);
+          localStorage.removeItem('buildcycle.demoSession');
+          localStorage.removeItem('buildcycle.transitionSession');
+        } catch { /* ignore */ }
+        setToken(newToken);
+        setTransitionSession(false);
+        setIsAuthenticated(true);
+        setUserState((prev) => ({ ...prev, name: cleanUser, role: 'Workspace Operator' }));
+        addToast('success', 'Live session started', 'Authenticated with the FastAPI backend session endpoint.');
+      },
+    });
+    if (!result.ok) {
+      addToast('error', demoMode ? 'Demo login failed' : 'Live login failed', result.error);
     }
-    if (demoMode) {
-      try {
-        localStorage.setItem('buildcycle.demoSession', '1');
-      } catch { /* ignore */ }
-      setToken(null);
-      setIsAuthenticated(true);
-      setUserState((prev) => ({ ...prev, name: username, role: 'Demo Workspace User' }));
-      addToast('success', 'Demo session started', 'Offline Demo Mode session. No backend authentication is performed.');
-      return true;
-    }
-    // Live Mode: real backend session token, completely separate from Forge BACKEND_SHARED_SECRET.
-    try {
-      const res = await api.auth.createSession({ username, password });
-      const newToken = res.data?.token;
-      if (!newToken) throw new Error('Backend did not return a session token');
-      try {
-        localStorage.setItem(SESSION_TOKEN_KEY, newToken);
-        localStorage.removeItem('buildcycle.demoSession');
-      } catch { /* ignore */ }
-      setToken(newToken);
-      setIsAuthenticated(true);
-      setUserState((prev) => ({ ...prev, name: username, role: 'Workspace Operator' }));
-      addToast('success', 'Live session started', 'Authenticated with the FastAPI backend session endpoint.');
-      return true;
-    } catch (err) {
-      addToast('error', 'Live login failed', err.message);
-      return false;
-    }
+    return result;
   }, [addToast, demoMode]);
+
+  const continueInTransitionMode = useCallback(() => {
+    const result = enterTransitionMode({
+      demoMode,
+      authenticationEnforced,
+      onEnterTransition: () => {
+        try {
+          localStorage.removeItem(SESSION_TOKEN_KEY);
+          localStorage.removeItem('buildcycle.demoSession');
+          localStorage.setItem('buildcycle.transitionSession', '1');
+        } catch { /* ignore */ }
+        setToken(null);
+        setTransitionSession(true);
+        setIsAuthenticated(true);
+        setUserState((prev) => ({
+          ...prev,
+          name: 'Unauthenticated Viewer',
+          role: 'Live Transition Mode (Unauthenticated)',
+        }));
+        addToast(
+          'info',
+          'Live Transition Mode',
+          'Viewing live backend data without an authenticated operator session.',
+        );
+      },
+    });
+    if (!result.ok) {
+      addToast('error', 'Transition mode unavailable', result.error);
+    }
+    return result;
+  }, [addToast, authenticationEnforced, demoMode]);
 
   const logout = useCallback(() => {
     try {
       localStorage.removeItem(SESSION_TOKEN_KEY);
       localStorage.removeItem('buildcycle.demoSession');
+      localStorage.removeItem('buildcycle.transitionSession');
     } catch { /* ignore */ }
     setToken(null);
+    setTransitionSession(false);
     setIsAuthenticated(false);
     setUserState(demoUser);
     addToast('info', 'Session ended', 'The browser session credentials were removed.');
@@ -954,8 +1003,21 @@ export function AppProvider({ children }) {
     apiError,
     token,
     isAuthenticated,
-    authenticationMode: demoMode ? DEMO_AUTH_MODE : LIVE_AUTH_MODE,
+    authenticationEnforced,
+    sessionState: demoMode
+      ? (isAuthenticated ? SESSION_STATES.DEMO_OFFLINE : SESSION_STATES.UNAUTHENTICATED)
+      : token
+      ? SESSION_STATES.LIVE_AUTHENTICATED
+      : transitionSession && isAuthenticated
+      ? SESSION_STATES.LIVE_TRANSITION_UNAUTHENTICATED
+      : SESSION_STATES.UNAUTHENTICATED,
+    authenticationMode: demoMode
+      ? DEMO_AUTH_MODE
+      : token
+      ? LIVE_AUTH_MODE
+      : 'unauthenticated-transition',
     login,
+    continueInTransitionMode,
     logout,
     settings,
     settingsOrigin,
@@ -1011,7 +1073,7 @@ export function AppProvider({ children }) {
     getWasteAnalysis, getWasteIntelligence, getProjectRisk, getConstructionMemory, getReports,
     markNotificationRead, markAllNotificationsRead, updateSettings,
     resetDemoData, pendingRecommendations,
-    token, isAuthenticated, login, logout,
+    token, isAuthenticated, authenticationEnforced, transitionSession, login, continueInTransitionMode, logout,
   ]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
