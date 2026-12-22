@@ -53,8 +53,8 @@ class BuildCycleStore:
         elif auto_init:
             self.conn: sqlite3.Connection = init_db(self.db_path)
         else:
-            from app.database.connection import connect_sqlite
-            self.conn = connect_sqlite(self.db_path)
+            from app.database.connection import open_database_connection
+            self.conn = open_database_connection(self.db_path)
 
     def close(self) -> None:
         self.conn.close()

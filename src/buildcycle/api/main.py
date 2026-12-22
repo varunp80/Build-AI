@@ -78,9 +78,17 @@ def _require_orchestrator() -> Orchestrator:
 
 
 def _default_db_path() -> str:
+    from backend.app.database.connection import clean_database_target, is_postgres_url
+
     env_url = os.getenv("DATABASE_URL", "").strip()
     if env_url:
-        return env_url
+        cleaned = clean_database_target(env_url)
+        if not is_postgres_url(cleaned):
+            raise RuntimeError(
+                "DATABASE_URL is configured but is not a valid PostgreSQL connection URL "
+                "(expected postgres:// or postgresql://); refusing to fall back to SQLite."
+            )
+        return cleaned
     env_db = os.getenv("BUILDCYCLE_DB_PATH")
     if env_db:
         return env_db

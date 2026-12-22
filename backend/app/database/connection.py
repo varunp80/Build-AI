@@ -30,17 +30,27 @@ _SERIAL_PK_COLUMNS: dict[str, str] = {
 }
 
 
+def clean_database_target(target: str | Path | None) -> str:
+    """Normalize a DB path or URL, stripping accidental `psql ` prefixes or surrounding quotes."""
+    if target is None:
+        return ""
+    raw = str(target).strip()
+    if raw.lower().startswith("psql "):
+        raw = raw[5:].strip()
+    return raw.strip("'\"").strip()
+
+
 def is_postgres_url(target: str | Path | None) -> bool:
     """Return True when target is a PostgreSQL connection URL."""
-    if not target:
+    raw = clean_database_target(target).lower()
+    if not raw:
         return False
-    raw = str(target).strip().lower()
     return raw.startswith(("postgres://", "postgresql://", "postgresql+"))
 
 
 def normalize_database_url(url: str) -> str:
     """Normalize PostgreSQL URLs to SQLAlchemy+psycopg and enforce SSL for remote hosts."""
-    raw = url.strip()
+    raw = clean_database_target(url)
     if raw.startswith("postgres://"):
         raw = "postgresql+psycopg://" + raw[len("postgres://"):]
     elif raw.startswith("postgresql://"):
@@ -338,6 +348,8 @@ def release_connection_lock(conn: Any) -> None:
 
 def connect_sqlite(db_path: str | Path) -> sqlite3.Connection:
     """Create a configured SQLite connection with foreign keys and WAL (for file DBs)."""
+    if is_postgres_url(db_path):
+        raise ValueError("Refusing to open a PostgreSQL URL with sqlite3.connect().")
     path_str = str(db_path)
     if path_str != ":memory:" and not path_str.startswith("file:"):
         Path(path_str).parent.mkdir(parents=True, exist_ok=True)
@@ -405,6 +417,22 @@ def transaction(conn: Any, immediate: bool = False) -> Iterator[Any]:
             except Exception:
                 conn.execute("ROLLBACK;")
                 raise
+
+
+def open_database_connection(db_path: str | Path = ":memory:") -> Any:
+    """Open a PostgreSQL or SQLite connection without silently falling back on invalid DATABASE_URL."""
+    if isinstance(db_path, Path):
+        return connect_sqlite(db_path)
+    cleaned = clean_database_target(db_path)
+    if is_postgres_url(cleaned):
+        return connect_postgres(cleaned)
+    env_url = clean_database_target(os.getenv("DATABASE_URL", ""))
+    if env_url and cleaned == env_url:
+        raise ValueError(
+            "DATABASE_URL is configured but is not a valid PostgreSQL URL (expected postgres:// or postgresql://); "
+            "refusing to fall back to SQLite."
+        )
+    return connect_sqlite(db_path)
 
 
 # Ensure `app.database.connection` and `backend.app.database.connection` resolve

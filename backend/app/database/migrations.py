@@ -12,6 +12,7 @@ from .connection import (
     connect_postgres,
     connect_sqlite,
     is_postgres_url,
+    open_database_connection,
     transaction,
 )
 
@@ -135,10 +136,7 @@ def run_migrations(conn: Any, migrations_dir: Path | None = None) -> list[str]:
 
 def init_db(db_path: str | Path = ":memory:", migrations_dir: Path | None = None) -> Any:
     """Open (or create) the SQLite or PostgreSQL database and apply all migrations."""
-    if is_postgres_url(db_path):
-        conn = connect_postgres(str(db_path))
-    else:
-        conn = connect_sqlite(db_path)
+    conn = open_database_connection(db_path)
     run_migrations(conn, migrations_dir=migrations_dir)
     return conn
 

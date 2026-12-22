@@ -212,3 +212,78 @@ def test_app_and_backend_app_database_connection_share_identity_and_locks(tmp_pa
     finally:
         backend_conn_mod.release_connection_lock(conn)
         conn.close()
+
+
+def test_postgres_url_variants_and_invalid_database_url_never_call_sqlite(monkeypatch):
+    import sqlite3
+    import pytest
+    import backend.app.database.connection as conn_mod
+    from backend.app.store.services.store_service import BuildCycleStore
+    from buildcycle.orchestrator.dispatcher_invoker import create_dispatcher_invoker
+
+    assert is_postgres_url("psql 'postgresql://u:p@ep-a.neon.tech/neondb?sslmode=require'") is True
+    assert normalize_database_url("psql 'postgresql://u:p@ep-a.neon.tech/neondb'").startswith("postgresql+psycopg://")
+
+    # Invalid DATABASE_URL (e.g., bare database name 'neondb') must raise instead of falling back to SQLite.
+    monkeypatch.setenv("DATABASE_URL", "neondb")
+    with pytest.raises(RuntimeError, match="not a valid PostgreSQL"):
+        _default_db_path()
+    with pytest.raises(ValueError, match="refusing to fall back to SQLite"):
+        conn_mod.open_database_connection("neondb")
+
+    # Ensure sqlite3.connect is NEVER called when a PostgreSQL URL (even psql-wrapped) is used.
+    def _forbid_sqlite(*args, **kwargs):
+        raise AssertionError(f"sqlite3.connect must not be called for PostgreSQL URLs: {args!r}")
+
+    monkeypatch.setattr(sqlite3, "connect", _forbid_sqlite)
+
+    class _FakeCursor:
+        def fetchone(self):
+            return None
+
+        def fetchall(self):
+            return []
+
+    class _FakePGAdapter:
+        _is_postgres_adapter = True
+
+        def __init__(self, url: str):
+            import threading
+            self.database_url = redact_database_url(url)
+            self._lock = threading.RLock()
+            self._tx_conn = None
+            self._savepoint_depth = 0
+
+        def execute(self, sql, params=()):
+            if "SELECT version FROM schema_migrations" in sql:
+                return type("_R", (), {
+                    "fetchall": lambda _s: [
+                        {"version": "001_initial"},
+                        {"version": "002_workspace_workflows"},
+                        {"version": "003_intelligence"},
+                        {"version": "004_jira_project_mappings"},
+                    ]
+                })()
+            return _FakeCursor()
+
+        def executescript(self, sql_script):
+            return None
+
+        def close(self):
+            return None
+
+    pg_url = "psql 'postgresql://u:secret@ep-a.neon.tech/neondb?sslmode=require'"
+    monkeypatch.setenv("DATABASE_URL", pg_url)
+    resolved = _default_db_path()
+    assert resolved == "postgresql://u:secret@ep-a.neon.tech/neondb?sslmode=require"
+
+    monkeypatch.setattr(conn_mod, "connect_postgres", lambda url: _FakePGAdapter(url))
+    invoker = create_dispatcher_invoker(resolved)
+    try:
+        assert getattr(invoker.store.conn, "_is_postgres_adapter", False) is True
+        assert invoker.store.conn is invoker.raw_store.conn
+
+        store_no_init = BuildCycleStore(resolved, auto_init=False)
+        assert getattr(store_no_init.conn, "_is_postgres_adapter", False) is True
+    finally:
+        invoker.close()
