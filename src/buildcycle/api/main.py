@@ -78,6 +78,9 @@ def _require_orchestrator() -> Orchestrator:
 
 
 def _default_db_path() -> str:
+    env_url = os.getenv("DATABASE_URL", "").strip()
+    if env_url:
+        return env_url
     env_db = os.getenv("BUILDCYCLE_DB_PATH")
     if env_db:
         return env_db
@@ -120,9 +123,12 @@ async def lifespan(app: FastAPI):
         and hasattr(invoker, "raw_store")
     ):
         ensure_workspace_seeded(invoker.raw_store.conn, invoker.raw_store)
-    app.state.db_path = db_path
+    from backend.app.database.connection import redact_database_url
+
+    safe_db_label = redact_database_url(db_path)
+    app.state.db_path = safe_db_label
     orchestrator = Orchestrator(invoker)
-    logger.info("BuildCycle API initialized (db_path=%s)", db_path)
+    logger.info("BuildCycle API initialized (db_path=%s)", safe_db_label)
     yield
     invoker.close()
 

@@ -1,0 +1,169 @@
+"""Unit and compatibility tests for Step 23 SQLite + PostgreSQL database layer."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+_BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
+if _BACKEND_DIR.exists() and str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
+from backend.app.database.connection import (
+    PostgresConnectionAdapter,
+    PostgresRow,
+    is_postgres_url,
+    normalize_database_url,
+    redact_database_url,
+    transaction,
+    translate_sqlite_to_postgres,
+)
+from backend.app.database.migrations import init_db, sqlite_ddl_to_postgres
+from buildcycle.api.main import _default_db_path
+
+
+def test_is_postgres_url_and_normalize_database_url():
+    assert is_postgres_url("postgres://user:pass@db.render.com:5432/nexus") is True
+    assert is_postgres_url("postgresql://user:pass@localhost:5432/nexus") is True
+    assert is_postgres_url("/tmp/buildcycle_app.db") is False
+    assert is_postgres_url(":memory:") is False
+
+    remote = normalize_database_url("postgres://user:secret@dpg-123.oregon-postgres.render.com/nexus")
+    assert remote.startswith("postgresql+psycopg://")
+    assert "sslmode=require" in remote
+
+    local = normalize_database_url("postgresql://user:secret@localhost:5432/nexus")
+    assert local.startswith("postgresql+psycopg://")
+    assert "sslmode=" not in local
+
+
+def test_redact_database_url_hides_password():
+    raw = "postgresql://nexus_user:super-secret-pw@dpg-123.render.com:5432/nexus"
+    redacted = redact_database_url(raw)
+    assert "super-secret-pw" not in redacted
+    assert "nexus_user:***@dpg-123.render.com:5432/nexus" in redacted
+    assert redact_database_url("/tmp/buildcycle_app.db") == "/tmp/buildcycle_app.db"
+
+
+def test_translate_sqlite_to_postgres_preserves_string_literals():
+    sql = "SELECT * FROM jira_project_mappings WHERE jira_site = ? AND note = 'why?' AND is_active = ?"
+    translated = translate_sqlite_to_postgres(sql)
+    assert translated == "SELECT * FROM jira_project_mappings WHERE jira_site = :p0 AND note = 'why?' AND is_active = :p1"
+
+    ins_ignore = translate_sqlite_to_postgres("INSERT OR IGNORE INTO workspace_projects (id) VALUES (?)")
+    assert ins_ignore == "INSERT INTO workspace_projects (id) VALUES (:p0) ON CONFLICT DO NOTHING"
+
+    ins_replace = translate_sqlite_to_postgres(
+        "INSERT OR REPLACE INTO documents (document_id, doc_type) VALUES (?, ?)"
+    )
+    assert ins_replace == (
+        "INSERT INTO documents (document_id, doc_type) VALUES (:p0, :p1) "
+        "ON CONFLICT (document_id) DO UPDATE SET doc_type = EXCLUDED.doc_type"
+    )
+
+
+def test_sqlite_ddl_to_postgres_converts_all_project_migrations():
+    migrations_dir = Path(__file__).resolve().parents[1] / "backend" / "migrations"
+    sql_files = sorted(migrations_dir.glob("*.sql"))
+    assert len(sql_files) >= 4
+    for sql_file in sql_files:
+        converted = sqlite_ddl_to_postgres(sql_file.read_text(encoding="utf-8"))
+        assert "AUTOINCREMENT" not in converted.upper()
+        assert "USING fts5" not in converted
+        assert "RAISE(ABORT" not in converted
+        if sql_file.name == "001_initial.sql":
+            assert "BIGSERIAL PRIMARY KEY" in converted
+            assert "LANGUAGE plpgsql" in converted
+
+
+def test_postgres_connection_adapter_and_transaction_with_mock_engine():
+    executed: list[tuple[str, dict]] = []
+
+    class _FakeResult:
+        returns_rows = True
+        rowcount = 1
+
+        def keys(self):
+            return ["id", "jira_project_key"]
+
+        def fetchall(self):
+            return [("JM-1", "KAN")]
+
+    class _FakeConn:
+        def __init__(self):
+            self.committed = False
+            self.rolled_back = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def begin(self):
+            return self
+
+        def execute(self, stmt, params=None):
+            executed.append((str(stmt), dict(params or {})))
+            return _FakeResult()
+
+        def exec_driver_sql(self, sql):
+            executed.append((sql, {}))
+
+        def commit(self):
+            self.committed = True
+
+        def rollback(self):
+            self.rolled_back = True
+
+        def close(self):
+            return None
+
+    class _FakeEngine:
+        def connect(self):
+            return _FakeConn()
+
+        def begin(self):
+            return _FakeConn()
+
+        def dispose(self):
+            return None
+
+    adapter = PostgresConnectionAdapter(_FakeEngine(), "postgresql://u:secret@host/db")
+    assert "secret" not in adapter.database_url
+
+    with transaction(adapter):
+        with transaction(adapter):
+            cur = adapter.execute("SELECT id, jira_project_key FROM jira_project_mappings WHERE id = ?", ("JM-1",))
+            row = cur.fetchone()
+            assert isinstance(row, PostgresRow)
+            assert row["id"] == "JM-1"
+            assert row[1] == "KAN"
+
+    sql_log = [s for s, _ in executed]
+    assert any("SAVEPOINT sp_nested_1;" in s for s in sql_log)
+    assert any("RELEASE SAVEPOINT sp_nested_1;" in s for s in sql_log)
+
+
+def test_default_db_path_prefers_database_url_over_sqlite_path(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgres://u:p@db.example.com/nexus")
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", "/tmp/ignored.db")
+    assert _default_db_path() == "postgres://u:p@db.example.com/nexus"
+
+    monkeypatch.delenv("DATABASE_URL")
+    assert _default_db_path() == "/tmp/ignored.db"
+
+
+def test_sqlite_init_db_still_applies_all_migrations(tmp_path):
+    db_file = tmp_path / "compat.db"
+    conn = init_db(db_file)
+    try:
+        rows = conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
+        versions = {r["version"] for r in rows}
+        assert {
+            "001_initial",
+            "002_workspace_workflows",
+            "003_intelligence",
+            "004_jira_project_mappings",
+        }.issubset(versions)
+    finally:
+        conn.close()
