@@ -259,6 +259,41 @@ def test_jira_recommendation_empty_issues(tmp_path, monkeypatch):
         assert any("No Jira issues" in warning for warning in body["warnings"])
 
 
+def test_jira_recommendation_workspace_project_does_not_short_circuit(tmp_path, monkeypatch):
+    """Mapped project prj-beta lives in workspace_projects, not entities_current."""
+    import buildcycle.api.main as main_mod
+
+    captured = {}
+
+    with _client(tmp_path, monkeypatch) as client:
+        original_intake = main_mod.orchestrator._phase_intake
+
+        def intake_spy(state):
+            original_intake(state)
+            captured["project"] = dict(state.intake.get("project") or {})
+
+        monkeypatch.setattr(main_mod.orchestrator, "_phase_intake", intake_spy)
+
+        mapping_resp = _create_mapping(client, nexus_project_id="prj-beta")
+        assert mapping_resp.status_code == 201, mapping_resp.text
+
+        resp = client.post(
+            "/api/v1/jira/recommendation", json=_payload(), headers=_headers()
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["source"] == "jira"
+        assert body["nexusProjectId"] == "prj-beta"
+        assert body["nexusProjectName"] == "Project Beta"
+
+        assert captured["project"]["id"] == "prj-beta"
+        assert captured["project"]["name"] == "Project Beta"
+
+        recommendation = body["recommendation"]
+        assert "Orchestration failed: Project prj-beta not found" not in recommendation["rationale"]
+        assert recommendation["no_action_authorised"] is True
+
+
 def test_jira_mapping_create_duplicate(tmp_path, monkeypatch):
     with _client(tmp_path, monkeypatch) as client:
         first = _create_mapping(client)

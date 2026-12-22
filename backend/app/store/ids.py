@@ -40,7 +40,7 @@ ENTITY_PREFIXES: dict[str, str] = {
 }
 
 _ID_PATTERNS: dict[str, re.Pattern[str]] = {
-    "Project": re.compile(r"^PRJ-[A-Z0-9-]{3,40}$"),
+    "Project": re.compile(r"^(?:PRJ-[A-Z0-9-]{3,40}|prj-[a-z0-9-]{3,40})$"),
     "Equipment": re.compile(r"^EQ-[A-Z0-9-]{3,40}$"),
     "Supplier": re.compile(r"^SUP-[A-Z0-9-]{3,40}$"),
     "Document": re.compile(r"^DOC-[A-Z0-9-]{3,60}$"),

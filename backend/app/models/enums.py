@@ -422,7 +422,7 @@ class VerificationActorKind(str, Enum):
 
 # Canonical regex-constrained ID types (Part 4 E1)
 EquipmentId = Annotated[str, StringConstraints(pattern=r"^EQ-[A-Z0-9-]{3,40}$")]
-ProjectId = Annotated[str, StringConstraints(pattern=r"^PRJ-[A-Z0-9-]{3,40}$")]
+ProjectId = Annotated[str, StringConstraints(pattern=r"^(?:PRJ-[A-Z0-9-]{3,40}|prj-[a-z0-9-]{3,40})$")]
 SupplierId = Annotated[str, StringConstraints(pattern=r"^SUP-[A-Z0-9-]{3,40}$")]
 DocumentId = Annotated[str, StringConstraints(pattern=r"^DOC-[A-Z0-9-]{3,60}$")]
 EvidenceId = Annotated[str, StringConstraints(pattern=r"^EV-[A-Z0-9-]{3,60}$")]

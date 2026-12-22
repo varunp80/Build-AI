@@ -17,6 +17,7 @@ _BACKEND_DIR = Path(__file__).resolve().parents[3] / "backend"
 if _BACKEND_DIR.exists() and str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
+from backend.app.database.connection import connection_lock
 from backend.app.store.services.store_service import BuildCycleStore
 from buildcycle.deterministic import (
     compare_specifications_dict,
@@ -47,6 +48,7 @@ class DispatcherToolInvoker:
 
         # Share the exact same SQLite connection for raw_store (supports :memory: and live DB visibility)
         self.raw_store = BuildCycleStore(db_path, conn=self.store.conn)
+        self._db_lock = connection_lock(self.store.conn)
 
         # Create dispatcher and register all Dev 2 tools + agents
         self.dispatcher = Dispatcher()
@@ -89,7 +91,8 @@ class DispatcherToolInvoker:
                     and res.get("computation_id")
                 ):
                     try:
-                        self.raw_store.save_computation(res, mode=arguments.get("mode", "OPTION_PLAN"))
+                        with self._db_lock:
+                            self.raw_store.save_computation(res, mode=arguments.get("mode", "OPTION_PLAN"))
                     except Exception:
                         pass
                 return res
@@ -99,7 +102,8 @@ class DispatcherToolInvoker:
         # Store-backed tools (require database)
         if tool_name in self._store_tools:
             try:
-                return self._store_tools[tool_name](arguments)
+                with self._db_lock:
+                    return self._store_tools[tool_name](arguments)
             except Exception as e:
                 return {"error_code": "TOOL_FAILURE", "message": str(e), "retryable": True}
 

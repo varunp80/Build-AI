@@ -453,6 +453,19 @@ def _ensure_transformer_baseline(raw_store: Any) -> None:
         "updated_at": ts,
     })
 
+    raw_store.save_entity("Supplier", {
+        "supplier_id": "SUP-TXNEW-SYN",
+        "name": "TrafoNew Supply Co (SYNTHETIC)",
+        "country": "IN",
+        "certifications": [],
+        "references_provided": [],
+        "documented_delivery_history": [],
+        "record_version": 1,
+        "data_origin": "SYNTHETIC",
+        "created_at": ts,
+        "updated_at": ts,
+    })
+
     raw_store.save_entity("SupplierQuotation", {
         "quotation_id": "QUO-TX-001",
         "supplier_id": "SUP-TXNEW-SYN",

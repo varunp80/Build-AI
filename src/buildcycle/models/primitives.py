@@ -249,7 +249,7 @@ from typing import Annotated
 from pydantic.types import StringConstraints
 
 EquipmentId = Annotated[str, StringConstraints(pattern=r"^EQ-[A-Z0-9-]{3,40}$")]
-ProjectId = Annotated[str, StringConstraints(pattern=r"^PRJ-[A-Z0-9-]{3,40}$")]
+ProjectId = Annotated[str, StringConstraints(pattern=r"^(?:PRJ-[A-Z0-9-]{3,40}|prj-[a-z0-9-]{3,40})$")]
 SupplierId = Annotated[str, StringConstraints(pattern=r"^SUP-[A-Z0-9-]{3,40}$")]
 DocumentId = Annotated[str, StringConstraints(pattern=r"^DOC-[A-Z0-9-]{3,60}$")]
 EvidenceId = Annotated[str, StringConstraints(pattern=r"^EV-[A-Z0-9-]{3,60}$")]

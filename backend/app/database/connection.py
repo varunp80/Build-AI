@@ -3,9 +3,31 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
+
+_LOCK_GUARD = threading.Lock()
+_CONN_LOCKS: dict[int, threading.RLock] = {}
+
+
+def connection_lock(conn: sqlite3.Connection) -> threading.RLock:
+    """Return a re-entrant lock bound to a specific sqlite3.Connection."""
+    key = id(conn)
+    with _LOCK_GUARD:
+        lock = _CONN_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _CONN_LOCKS[key] = lock
+        return lock
+
+
+def release_connection_lock(conn: sqlite3.Connection) -> None:
+    """Remove any lock entry associated with a closed connection."""
+    key = id(conn)
+    with _LOCK_GUARD:
+        _CONN_LOCKS.pop(key, None)
 
 
 def connect_sqlite(db_path: str | Path) -> sqlite3.Connection:
@@ -27,22 +49,23 @@ def connect_sqlite(db_path: str | Path) -> sqlite3.Connection:
 @contextmanager
 def transaction(conn: sqlite3.Connection, immediate: bool = False) -> Iterator[sqlite3.Connection]:
     """Execute a block inside an explicit SQLite transaction (supports nested savepoints)."""
-    if conn.in_transaction:
-        sp_name = "sp_nested"
-        conn.execute(f"SAVEPOINT {sp_name};")
-        try:
-            yield conn
-            conn.execute(f"RELEASE SAVEPOINT {sp_name};")
-        except Exception:
-            conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name};")
-            conn.execute(f"RELEASE SAVEPOINT {sp_name};")
-            raise
-    else:
-        begin_sql = "BEGIN IMMEDIATE;" if immediate else "BEGIN;"
-        conn.execute(begin_sql)
-        try:
-            yield conn
-            conn.execute("COMMIT;")
-        except Exception:
-            conn.execute("ROLLBACK;")
-            raise
+    with connection_lock(conn):
+        if conn.in_transaction:
+            sp_name = "sp_nested"
+            conn.execute(f"SAVEPOINT {sp_name};")
+            try:
+                yield conn
+                conn.execute(f"RELEASE SAVEPOINT {sp_name};")
+            except Exception:
+                conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name};")
+                conn.execute(f"RELEASE SAVEPOINT {sp_name};")
+                raise
+        else:
+            begin_sql = "BEGIN IMMEDIATE;" if immediate else "BEGIN;"
+            conn.execute(begin_sql)
+            try:
+                yield conn
+                conn.execute("COMMIT;")
+            except Exception:
+                conn.execute("ROLLBACK;")
+                raise

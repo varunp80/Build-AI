@@ -171,15 +171,25 @@ class Orchestrator:
             if field not in intake:
                 raise ValueError(f"Missing required field: {field}")
 
-        # Get project record
+        # Get project record: canonical entity store first, then workspace projects.
+        project_id = intake["receiving_project_id"]
+        project = None
         project_resp = self.invoke("get_record", {
             "entity_type": "Project",
-            "entity_id": intake["receiving_project_id"]
+            "entity_id": project_id
         })
-        if not project_resp or "error_code" in project_resp:
-            raise ValueError(f"Project {intake['receiving_project_id']} not found")
+        if project_resp and "error_code" not in project_resp:
+            project = project_resp.get("record") if isinstance(project_resp, dict) and isinstance(project_resp.get("record"), dict) else project_resp
+        else:
+            rows = self._workspace_query(
+                "SELECT * FROM workspace_projects WHERE id = ?",
+                (project_id,),
+            )
+            if rows:
+                project = self._row_to_project_dict(rows[0])
 
-        project = project_resp.get("record") if isinstance(project_resp, dict) and isinstance(project_resp.get("record"), dict) else project_resp
+        if project is None:
+            raise ValueError(f"Project {project_id} not found")
         state.intake["project"] = project
 
     def _phase_requirement(self, state: OrchestratorState):
@@ -646,7 +656,9 @@ class Orchestrator:
         if conn is None:
             return []
         try:
-            rows = conn.execute(sql, params).fetchall()
+            from backend.app.database.connection import connection_lock
+            with connection_lock(conn):
+                rows = conn.execute(sql, params).fetchall()
             return [dict(r) for r in rows]
         except sqlite3.Error:
             return []
@@ -782,7 +794,15 @@ class Orchestrator:
             "SELECT * FROM workspace_projects WHERE id IN (%s)" % ",".join("?" for _ in project_ids),
             tuple(project_ids),
         )
-        projects = [self._row_to_project_dict(r) for r in proj_rows]
+        projects = []
+        for r in proj_rows:
+            proj = self._row_to_project_dict(r)
+            mat_rows = self._workspace_query(
+                "SELECT * FROM workspace_materials WHERE project_id = ?",
+                (proj["id"],),
+            )
+            proj["materials"] = [self._material_to_agent_dict(m) for m in mat_rows]
+            projects.append(proj)
 
         fb_rows = self._workspace_query("SELECT * FROM consumption_feedback")
         consumption_feedback = [dict(r) for r in fb_rows]
@@ -1900,6 +1920,8 @@ class Orchestrator:
 
     def _build_failure_recommendation(self, state: OrchestratorState, error: str) -> FinalRecommendation:
         """Build a useful failure response per Part 2 Section 14."""
+        import re
+
         from buildcycle.models.evidence import (
             FinalRecommendation,
             OptionAssessment,
@@ -1950,10 +1972,14 @@ class Orchestrator:
             ),
         }
 
+        project_id = state.intake.get("receiving_project_id", "PRJ-UNKNOWN")
+        if not re.fullmatch(r"PRJ-[A-Z0-9-]{3,40}", str(project_id)):
+            project_id = "PRJ-UNKNOWN"
+
         fail_option = OptionAssessment(
             option_id="OPT-FAIL",
             option_type="PROCURE_NEW",
-            project_id=state.intake.get("receiving_project_id", "PRJ-UNKNOWN"),
+            project_id=project_id,
             tier="ELIMINATED",
             elimination_reasons=[GateId.G1_AVAILABILITY],
             dimensions=dims,

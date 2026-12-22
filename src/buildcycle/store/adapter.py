@@ -82,9 +82,10 @@ class BuildCycleStoreAdapter:
     """
 
     def __init__(self, db_path: str = ":memory:") -> None:
+        from backend.app.database.connection import connection_lock
         self.db_path = str(db_path)
         self.conn: sqlite3.Connection = init_db(self.db_path)
-        self._db_lock = threading.RLock()
+        self._db_lock = connection_lock(self.conn)
 
         # In-memory caches for documents and evidence (Dev 2 interface)
         self.documents: dict[str, Document] = {}
@@ -155,6 +156,8 @@ class BuildCycleStoreAdapter:
             self._versions.setdefault(key, []).append(copy.deepcopy(record))
 
     def close(self) -> None:
+        from backend.app.database.connection import release_connection_lock
+        release_connection_lock(self.conn)
         self.conn.close()
 
     def _execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
