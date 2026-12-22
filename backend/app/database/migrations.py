@@ -27,6 +27,19 @@ def sqlite_ddl_to_postgres(sql_text: str) -> str:
     text = sql_text
     text = re.sub(r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", "BIGSERIAL PRIMARY KEY", text, flags=re.IGNORECASE)
     text = re.sub(r"\bpassage_id\s+INTEGER\s+PRIMARY\s+KEY\b", "passage_id SERIAL PRIMARY KEY", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bCREATE\s+VIEW\s+IF\s+NOT\s+EXISTS\b", "CREATE OR REPLACE VIEW", text, flags=re.IGNORECASE)
+    text = re.sub(
+        r"\bdatetime\s*\(\s*'now'\s*\)",
+        "to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(
+        r"\bINSERT\s+OR\s+IGNORE\s+INTO\s+([^;]+);",
+        r"INSERT INTO \1 ON CONFLICT DO NOTHING;",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
 
     # Remove SQLite FTS5 virtual table and FTS sync triggers (not valid in PostgreSQL).
     text = re.sub(

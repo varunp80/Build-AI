@@ -26,6 +26,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install -e ".[dev]"
 
       - name: Run complete pytest suite (SQLite)
         run: python -m pytest -q
@@ -62,6 +63,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install -e ".[dev]"
 
       - name: Wait for PostgreSQL readiness
         run: |

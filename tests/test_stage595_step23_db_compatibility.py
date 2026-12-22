@@ -70,9 +70,15 @@ def test_sqlite_ddl_to_postgres_converts_all_project_migrations():
         assert "AUTOINCREMENT" not in converted.upper()
         assert "USING fts5" not in converted
         assert "RAISE(ABORT" not in converted
+        assert "CREATE VIEW IF NOT EXISTS" not in converted.upper()
+        assert "INSERT OR IGNORE" not in converted.upper()
+        assert "datetime('now')" not in converted.lower()
         if sql_file.name == "001_initial.sql":
             assert "BIGSERIAL PRIMARY KEY" in converted
+            assert "CREATE OR REPLACE VIEW entities_current AS" in converted
             assert "LANGUAGE plpgsql" in converted
+        if sql_file.name == "003_intelligence.sql":
+            assert "ON CONFLICT DO NOTHING;" in converted
 
 
 def test_postgres_connection_adapter_and_transaction_with_mock_engine():
