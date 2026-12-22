@@ -1,8 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { defaultSettings, demoUser, notifications as initialNotifications } from '../data/mockData';
 import { api, API_BASE_URL, IS_LOCALHOST_API_IN_PROD } from '../services/api';
+import { normalizeActivities, normalizeEvidenceDetail } from '../utils/adapters';
+import { extractDbMetadata, formatDbStatus } from '../utils/dbStatus';
+import { agentCompleteness } from '../utils/agentStatus';
 
 const PREFS_KEY = 'buildcycle.ui.prefs.v1';
+const DEMO_AUTH_MODE = 'demo-local';
 
 const AppContext = createContext(null);
 
@@ -55,6 +59,8 @@ export function AppProvider({ children }) {
   const [agentRuns, setAgentRuns] = useState([]);
   const [latestWorkflowResult, setLatestWorkflowResult] = useState(null);
   const [dbPath, setDbPath] = useState('');
+  const [dbBackend, setDbBackend] = useState('');
+  const [dbName, setDbName] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [backendConnected, setBackendConnected] = useState(false);
@@ -112,10 +118,13 @@ export function AppProvider({ children }) {
     setRecoveryMatches(data.recoveryMatches || []);
     setRecoveryTransfers(data.recoveryTransfers || []);
     setSuppliers(data.suppliers || []);
-    setActivities(data.activities || []);
+    setActivities(normalizeActivities(data.activities));
     setAgents(data.agents || []);
     setAgentRuns(data.agentRuns || []);
-    setDbPath(data.dbPath || '');
+    const dbMeta = extractDbMetadata(data);
+    setDbBackend(dbMeta.dbBackend);
+    setDbName(dbMeta.dbName);
+    setDbPath(dbMeta.dbPath);
     setSelectedProjectId((curr) => {
       const ids = (data.projects || []).map((p) => p.id);
       if (curr && ids.includes(curr)) return curr;
@@ -138,18 +147,39 @@ export function AppProvider({ children }) {
           return { data: { equipmentQuotations: [] } };
         }),
       ]);
-      hydrateFromBootstrap(bootRes.data);
+      const bootstrapData = bootRes.data || {};
+      let dbMeta = extractDbMetadata(bootstrapData);
+      if (!dbMeta.dbBackend) {
+        // Older bootstrap responses may omit database metadata; fall back to
+        // the health endpoint which reports safe db_backend / db_name values.
+        const healthRes = await api.health().catch((err) => {
+          console.error('[Nexus Cycle] Failed to load backend health:', err);
+          return null;
+        });
+        dbMeta = extractDbMetadata(healthRes?.data || {});
+      }
+      const mergedData = { ...bootstrapData, ...dbMeta };
+      hydrateFromBootstrap(mergedData);
       setWasteRecords(wasteRes.data?.records || []);
+      // Specialist results are derived from a specific workspace snapshot. Clear
+      // them whenever the snapshot is refreshed so pages cannot show a stale
+      // Project Risk or Construction Memory analysis against new backend data.
+      setWasteIntelligence(null);
+      setProjectRisk(null);
+      setConstructionMemory(null);
       setEquipmentQuotations(supRes.data?.equipmentQuotations || []);
       setBackendConnected(true);
       setApiError(null);
-      return bootRes.data;
+      return mergedData;
     } catch (err) {
       const configHint = IS_LOCALHOST_API_IN_PROD
         ? `Frontend is pointing to ${API_BASE_URL} in production. Set VITE_API_BASE_URL to your Render backend URL and redeploy.`
         : err.message || 'Unable to reach Nexus Cycle FastAPI backend';
       console.error('[Nexus Cycle] Workspace bootstrap failed:', configHint, err);
       setBackendConnected(false);
+      setDbBackend('');
+      setDbName('');
+      setDbPath('');
       setApiError(configHint);
       if (!silent) {
         addToast('error', 'Backend connection failed', configHint);
@@ -172,7 +202,7 @@ export function AppProvider({ children }) {
       const project = res.data.project;
       await refreshWorkspace({ silent: true });
       setSelectedProjectId(project.id);
-      addToast('success', 'Project saved to SQLite', `${project.name} (${project.code}) created.`);
+      addToast('success', 'Project saved to backend', `${project.name} (${project.code}) created.`);
       return project;
     } catch (err) {
       addToast('error', 'Failed to create project', err.message);
@@ -184,7 +214,7 @@ export function AppProvider({ children }) {
     try {
       const res = await api.projects.update(id, updates);
       await refreshWorkspace({ silent: true });
-      addToast('success', 'Project updated', `${res.data.project.name} saved in SQLite.`);
+      addToast('success', 'Project updated', `${res.data.project.name} saved in backend.`);
       return res.data.project;
     } catch (err) {
       addToast('error', 'Failed to update project', err.message);
@@ -199,7 +229,7 @@ export function AppProvider({ children }) {
       addToast(
         'success',
         'Leftover inventory recorded',
-        `${res.data.lotIds?.length || 0} leftover lot(s) persisted & linked in SQLite.`,
+        `${res.data.lotIds?.length || 0} leftover lot(s) persisted & linked in backend.`,
       );
       return res.data;
     } catch (err) {
@@ -247,7 +277,7 @@ export function AppProvider({ children }) {
         rate: Number(material.rate) || 0,
       });
       await refreshWorkspace({ silent: true });
-      addToast('success', 'Material added', `${res.data.material.name} persisted in SQLite.`);
+      addToast('success', 'Material added', `${res.data.material.name} persisted in backend.`);
       return res.data.material;
     } catch (err) {
       addToast('error', 'Failed to add material', err.message);
@@ -260,7 +290,7 @@ export function AppProvider({ children }) {
       const res = await api.materials.updateInventory(id, updates);
       await refreshWorkspace({ silent: true });
       if (!options.silent) {
-        addToast('success', 'Inventory updated', `${res.data.material.name} adjusted in SQLite.`);
+        addToast('success', 'Inventory updated', `${res.data.material.name} adjusted in backend.`);
       }
       return res.data.material;
     } catch (err) {
@@ -281,7 +311,7 @@ export function AppProvider({ children }) {
       addToast(
         'success',
         'Verification evidence stored',
-        `T1/T2 records persisted in SQLite for ${res.data.item.material}.`,
+        `T1/T2 records persisted in backend for ${res.data.item.material}.`,
       );
       return res.data;
     } catch (err) {
@@ -360,11 +390,15 @@ export function AppProvider({ children }) {
       setLatestWorkflowResult(res.data);
       await refreshWorkspace({ silent: true });
       const rec = res.data.recommendation;
-      const tier = rec?.option_assessments?.[0]?.tier || 'COMPLETE';
+      const tier = rec?.option_assessments?.[0]?.tier || 'UNVERIFIED';
+      const completeness = agentCompleteness(rec);
+      const statusSummary = completeness.isComplete
+        ? `${completeness.reported}/${completeness.total} agents COMPLETE`
+        : `${completeness.reported}/${completeness.total} reported · ${completeness.missing.length} missing · ${completeness.nonComplete.length} non-COMPLETE`;
       addToast(
-        tier === 'CLEARED' ? 'success' : 'info',
+        completeness.isComplete && tier === 'CLEARED' ? 'success' : 'info',
         `8-Agent Workflow: ${rec?.decision || 'Completed'}`,
-        `Tier: ${tier} · ${res.data.agentRuns?.length || 0} agent runs recorded in SQLite.`,
+        `Tier: ${tier} · ${statusSummary} · ${res.data.agentRuns?.length || 0} run row(s) recorded.`,
       );
       return res.data;
     } catch (err) {
@@ -375,18 +409,7 @@ export function AppProvider({ children }) {
 
   const getEvidenceDetail = useCallback(async (evidenceId) => {
     const res = await api.evidence.get(evidenceId);
-    const payload = res.data || {};
-    const r = payload.record || payload;
-    return {
-      ...r,
-      evidence_id: r.evidence_id || evidenceId,
-      evidence_tier: r.evidence_tier || 'T3',
-      document_id: r.source_document_id || r.document_id || '—',
-      doc_type: r.doc_type || r.issuer || 'Evidence Passage',
-      data_origin: r.data_origin || 'SYNTHETIC',
-      excerpt: r.extracted_passage || r.excerpt || '',
-      record_version: payload.record_version ?? 1,
-    };
+    return normalizeEvidenceDetail(res.data, evidenceId);
   }, []);
 
   const getDocumentMeta = useCallback(async (documentId) => {
@@ -470,8 +493,8 @@ export function AppProvider({ children }) {
     localStorage.setItem('buildcycle.token', newToken);
     setToken(newToken);
     setIsAuthenticated(true);
-    setUserState((prev) => ({ ...prev, name: username, role: 'Workspace User' }));
-    addToast('success', 'Login successful', `Welcome, ${username}. Nexus Cycle AI FastAPI + SQLite session active.`);
+    setUserState((prev) => ({ ...prev, name: username, role: 'Demo Workspace User' }));
+    addToast('success', 'Demo session started', `Welcome, ${username}. Local UI session only; no backend authentication is performed.`);
     return true;
   }, [addToast]);
 
@@ -480,7 +503,7 @@ export function AppProvider({ children }) {
     setToken(null);
     setIsAuthenticated(false);
     setUserState(demoUser);
-    addToast('info', 'Signed out', 'You have been signed out of Nexus Cycle AI.');
+    addToast('info', 'Demo session ended', 'The local demo session token was removed from this browser.');
   }, [addToast]);
 
   const resetDemoData = useCallback(async () => {
@@ -488,7 +511,7 @@ export function AppProvider({ children }) {
       await api.workspace.resetDemo();
       setLatestWorkflowResult(null);
       await refreshWorkspace();
-      addToast('success', 'SQLite baseline restored', 'Workspace records reset to clean baseline.');
+      addToast('success', 'workspace baseline restored', 'Workspace records reset to clean baseline.');
     } catch (err) {
       addToast('error', 'Reset failed', err.message);
     }
@@ -524,6 +547,11 @@ export function AppProvider({ children }) {
     };
   }, [projects, availableRecovery, recommendations, pendingRecommendations.length, notifications, inventory, agentRuns.length]);
 
+  const dbStatus = useMemo(
+    () => formatDbStatus({ dbBackend, dbName, dbPath, backendConnected, loading }),
+    [dbBackend, dbName, dbPath, backendConnected, loading],
+  );
+
   const value = useMemo(() => ({
     projects,
     inventory,
@@ -544,11 +572,15 @@ export function AppProvider({ children }) {
     agentRuns,
     latestWorkflowResult,
     dbPath,
+    dbBackend,
+    dbName,
+    dbStatus,
     loading,
     backendConnected,
     apiError,
     token,
     isAuthenticated,
+    authenticationMode: DEMO_AUTH_MODE,
     login,
     logout,
     settings,
@@ -589,14 +621,16 @@ export function AppProvider({ children }) {
   }), [
     projects, inventory, recommendations, availableRecovery, requiredRecovery,
     recoveryMatches, recoveryTransfers, suppliers, equipmentQuotations, wasteRecords,
-    notifications, activities, agents, agentRuns, latestWorkflowResult, dbPath,
+    wasteIntelligence, projectRisk, constructionMemory,
+    notifications, activities, agents, agentRuns, latestWorkflowResult, dbPath, dbBackend, dbName, dbStatus,
     loading, backendConnected, apiError, settings, userState, selectedProjectId,
     stats, toasts, addToast, dismissToast, addActivity, refreshWorkspace,
     createProject, updateProject, recordProjectMaterial, recordProjectLeftover,
     addInventoryMaterial, updateInventory, calculateMaterials, verifyRecoveryItem,
     decideRecoveryMatch, compareSuppliers, addRecommendation, decideRecommendation,
     runAgentWorkflow, getEvidenceDetail, getDocumentMeta, getHistoricalAnalysis,
-    getWasteAnalysis, markNotificationRead, markAllNotificationsRead, updateSettings,
+    getWasteAnalysis, getWasteIntelligence, getProjectRisk, getConstructionMemory,
+    markNotificationRead, markAllNotificationsRead, updateSettings,
     resetDemoData, pendingRecommendations,
     token, isAuthenticated, login, logout,
   ]);

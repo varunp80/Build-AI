@@ -31,7 +31,7 @@ const CATEGORY_LABELS = {
 
 export default function ProjectRisk() {
   const {
-    portfolioProjects,
+    projects: portfolioProjects,
     projectRisk,
     getProjectRisk,
     backendConnected,

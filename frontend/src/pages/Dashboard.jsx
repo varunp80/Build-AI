@@ -22,6 +22,7 @@ import Badge, { riskTone, statusTone } from '../components/Badge';
 import { SectionCard, DemoTag, ProgressBar } from '../components/Ui';
 import { ConsumptionChart, PlannedVsActualChart, ProjectDistributionChart, WasteTrendChart } from '../components/Charts';
 import { formatCurrency, formatDate, formatNumber } from '../utils/format';
+import { toWasteTrendData } from '../utils/wasteChart';
 
 const activityTone = {
   blue: 'bg-blue-50 text-primary',
@@ -44,7 +45,7 @@ const activityIcon = {
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { projects, inventory, recommendations, activities, stats, backendConnected } = useApp();
+  const { projects, inventory, recommendations, wasteRecords, activities, stats, backendConnected, dbStatus } = useApp();
 
   const recentProjects = [...projects]
     .sort((a, b) => (b.lastUpdated || '').localeCompare(a.lastUpdated || ''))
@@ -65,7 +66,11 @@ export default function Dashboard() {
         needed: m.required,
         unit: m.unit,
         severity: ratio < 0.25 ? 'Critical' : ratio < 0.6 ? 'High' : 'Medium',
-        eta: 'SQLite live',
+        eta: !backendConnected
+          ? 'Backend offline'
+          : dbStatus.backend
+          ? `${dbStatus.backend} live`
+          : 'Backend live',
       };
     });
 
@@ -91,11 +96,7 @@ export default function Dashboard() {
   );
 
   const liveWasteTrend = useMemo(
-    () =>
-      (wasteRecords || []).slice(0, 12).map((r) => ({
-        name: r.material || 'Material',
-        variance: Math.round((Number(r.variance || 0)) * 10) / 10,
-      })),
+    () => toWasteTrendData(wasteRecords),
     [wasteRecords],
   );
 
@@ -104,7 +105,7 @@ export default function Dashboard() {
       <PageHeader
         title="Construction Intelligence Dashboard"
         subtitle="Your intelligent platform for smarter material planning and construction waste reduction."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'FastAPI · SQLite Live' : 'Backend Offline'}</DemoTag>}
+        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{dbStatus.liveTag}</DemoTag>}
         actions={
           <>
             <Link to="/agents" className="btn-secondary">
@@ -138,7 +139,7 @@ export default function Dashboard() {
         <SectionCard
           className="xl:col-span-4"
           title="Planned vs Actual"
-          subtitle="Consumed % vs planned requirement (SQLite)"
+          subtitle={`Consumed % vs planned requirement (${dbStatus.dbLabel})`}
           action={<Badge tone="info">{livePlannedVsActual.length} lines</Badge>}
         >
           <PlannedVsActualChart data={livePlannedVsActual} height={262} />
@@ -164,7 +165,7 @@ export default function Dashboard() {
         <SectionCard
           className="xl:col-span-4"
           title="Material Shortage Alerts"
-          subtitle="Live SQLite requirements below stock"
+          subtitle={`Live ${dbStatus.dbLabel} requirements below stock`}
           action={<Link to="/materials" className="text-xs font-semibold text-primary hover:underline">Open inventory</Link>}
           bodyClassName="pt-3"
         >
@@ -302,7 +303,7 @@ export default function Dashboard() {
           className="xl:col-span-7"
           title="Recent Activity"
           subtitle="Project, inventory and decision events"
-          action={<span className="text-[10px] font-semibold text-slate-400">Live SQLite audit log</span>}
+          action={<span className="text-[10px] font-semibold text-slate-400">Live backend audit log</span>}
           bodyClassName="pt-3"
         >
           <div className="space-y-3.5">

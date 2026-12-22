@@ -9,7 +9,7 @@ import { API_BASE_URL } from '../services/api';
 const COLLAPSE_KEY = 'buildcycle.sidebar.collapsed';
 
 export default function AppLayout() {
-  const { settings, loading, backendConnected, apiError, refreshWorkspace, dbPath } = useApp();
+  const { settings, loading, backendConnected, apiError, refreshWorkspace, dbStatus } = useApp();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === 'true');
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
@@ -61,11 +61,7 @@ export default function AppLayout() {
         <footer className="px-4 pb-6 sm:px-6 lg:px-8 max-w-[1600px] mx-auto">
           <div className="flex flex-col gap-1.5 border-t border-slate-200 pt-4 text-[11px] text-slate-400 sm:flex-row sm:items-center sm:justify-between">
             <p>Nexus Cycle AI · {new Date().getFullYear()} · Integrated Intelligence Platform</p>
-            <p>
-              {backendConnected
-                ? `Connected to FastAPI + SQLite${dbPath ? ` (${dbPath.split(/[/\\]/).pop()})` : ''}`
-                : 'Backend disconnected'}
-            </p>
+            <p>{dbStatus.footerLabel}</p>
           </div>
         </footer>
       </div>

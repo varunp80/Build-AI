@@ -344,7 +344,7 @@ export default function Procurement() {
             </div>
           </div>
           <div className="flex items-center gap-2 text-[11px] text-slate-400">
-            <Truck size={14} /> {quotes.length} supplier quotes · {equipmentQuotations.length} equipment RFQ in SQLite
+            <Truck size={14} /> {quotes.length} supplier quotes · {equipmentQuotations.length} equipment RFQ in backend
           </div>
         </div>
       </div>
@@ -380,7 +380,7 @@ export default function Procurement() {
                 <h2 className="text-sm font-bold text-navy">Supplier Comparison</h2>
                 <p className="mt-0.5 text-[11px] text-slate-500">{formatNumber(effectiveQuantity)} {material.unit} of {material.label} · all costs in ₹</p>
               </div>
-              <Badge tone="info">Weighted model: price 45% · delivery 25% · reliability 30%</Badge>
+              <Badge tone="info">Weighted model: price 45% · delivery 30% · reliability 25%</Badge>
             </div>
             {comparing ? (
               <LoadingState label="Comparing supplier quotes in FastAPI…" description="Calculating weighted total landed cost, lead time & reliability." />
@@ -554,7 +554,7 @@ export default function Procurement() {
                 </tbody>
               </table>
             </div>
-            <InfoBanner tone="neutral">Purchase approvals are persisted in SQLite and routed to the Decision Center before ordering.</InfoBanner>
+            <InfoBanner tone="neutral">Purchase approvals are persisted in backend and routed to the Decision Center before ordering.</InfoBanner>
           </div>
         )}
       </Modal>

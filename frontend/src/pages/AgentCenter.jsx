@@ -24,6 +24,8 @@ import WorkflowDiagram from '../components/WorkflowDiagram';
 import Badge from '../components/Badge';
 import { SectionCard, DemoTag, InfoBanner, ProgressBar } from '../components/Ui';
 import { workflowSteps } from '../data/mockData';
+import { normalizeResolvedEvidence } from '../utils/adapters';
+import { agentCompleteness } from '../utils/agentStatus';
 
 const scenarios = [
   { id: 'A', label: 'Scenario A · Verified Transformer Reuse (CLEARED)' },
@@ -61,10 +63,12 @@ export default function AgentCenter() {
 
   const statsSummary = useMemo(() => {
     const runs = agents.reduce((sum, agent) => sum + (Number(agent.runs) || 0), 0);
-    const avg = agents.length
-      ? Math.round(agents.reduce((sum, agent) => sum + (Number(agent.successRate) || 100), 0) / agents.length)
-      : 100;
-    return { runs, avg, active: agents.filter((a) => a.status === 'Active').length };
+    const withRuns = agents.filter((agent) => Number(agent.runs) > 0 && agent.successRate !== null && agent.successRate !== undefined);
+    const avg = withRuns.length
+      ? Math.round(withRuns.reduce((sum, agent) => sum + Number(agent.successRate), 0) / withRuns.length)
+      : null;
+    const registered = agents.filter((a) => a.status === 'Active' || a.status === 'Registered').length;
+    return { runs, avg, registered };
   }, [agents]);
 
   const executeWorkflow = async () => {
@@ -100,14 +104,15 @@ export default function AgentCenter() {
   const primaryOpt = rec?.option_assessments?.[0];
   const gates = primaryOpt?.dimensions || {};
   const runList = latestWorkflowResult?.agentRuns || agentRuns;
-  const resolvedEvidence = latestWorkflowResult?.resolvedEvidence || [];
+  const resolvedEvidence = normalizeResolvedEvidence(latestWorkflowResult?.resolvedEvidence);
+  const completeness = rec ? agentCompleteness(rec) : null;
 
   return (
     <div className="fade-up">
       <PageHeader
         title="AI Agent Center"
-        subtitle="Execute the real 8-agent orchestrator via FastAPI, inspect Dev 1 SQLite runs, gate findings, and EV-* evidence."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Live 5-Agent Orchestrator' : 'Offline'}</DemoTag>}
+        subtitle="Execute the real 8-agent orchestrator via FastAPI, inspect Dev 1 canonical runs, gate findings, and EV-* evidence."
+        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? '8-Agent Orchestrator' : 'Offline'}</DemoTag>}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -130,9 +135,9 @@ export default function AgentCenter() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
-          { label: 'Specialist Agents', value: `${statsSummary.active} / ${agents.length}`, sub: 'MCP dispatcher verified', icon: Bot, tone: 'bg-blue-50 text-primary' },
-          { label: 'SQLite Agent Runs', value: Math.max(statsSummary.runs, runList.length), sub: 'Persisted in agent_runs table', icon: Zap, tone: 'bg-violet-50 text-violet-600' },
-          { label: 'Confidence / Health', value: `${statsSummary.avg}%`, sub: 'Schema-validated execution', icon: CheckCircle2, tone: 'bg-emerald-50 text-success' },
+          { label: 'Registered Agents', value: `${statsSummary.registered} / ${agents.length}`, sub: 'From MCP dispatcher registry', icon: Bot, tone: 'bg-blue-50 text-primary' },
+          { label: 'Backend Agent Runs', value: statsSummary.runs, sub: 'Persisted in agent_runs table', icon: Zap, tone: 'bg-violet-50 text-violet-600' },
+          { label: 'Run Success Rate', value: statsSummary.avg === null ? '—' : `${statsSummary.avg}%`, sub: statsSummary.avg === null ? 'No persisted runs yet' : 'Across agents with runs', icon: CheckCircle2, tone: 'bg-emerald-50 text-success' },
           { label: 'Pending Human Reviews', value: stats.pendingApprovals, sub: 'Gated in Decision Center', icon: Clock, tone: 'bg-amber-50 text-warning' },
         ].map((stat) => {
           const Icon = stat.icon;
@@ -182,6 +187,16 @@ export default function AgentCenter() {
               Open Decision Center <ArrowRight size={13} />
             </Link>
           </div>
+
+          {completeness && !completeness.isComplete && (
+            <div className="mt-4">
+              <InfoBanner tone="warning" title={`Incomplete eight-agent analysis (${completeness.reported}/${completeness.total} reported)`}>
+                {completeness.missing.length > 0 && `Missing: ${completeness.missing.join(', ')}. `}
+                {completeness.nonComplete.length > 0 && `Non-COMPLETE: ${completeness.nonComplete.join(', ')}. `}
+                Missing or partial agents are not reported as complete.
+              </InfoBanner>
+            </div>
+          )}
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             {Object.entries(gates).map(([gateKey, dim]) => (
@@ -243,7 +258,7 @@ export default function AgentCenter() {
 
           {resolvedEvidence.length > 0 && (
             <div className="mt-4 border-t border-slate-100 pt-3">
-              <p className="text-[11px] font-bold text-navy">Resolved Source Documents ({resolvedEvidence.length} EV-* links verified in Dev 1 SQLite)</p>
+              <p className="text-[11px] font-bold text-navy">Resolved Source Documents ({resolvedEvidence.length} EV-* links verified in Dev 1 canonical)</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {resolvedEvidence.map((ev) => (
                   <button
@@ -253,7 +268,7 @@ export default function AgentCenter() {
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:border-primary/40 hover:text-primary"
                   >
                     <FileText size={11} />
-                    {ev.evidence_id} · {ev.document_id} ({ev.evidence_tier})
+                    {ev.evidence_id} · {ev.source_document_id || ev.document_id || '—'} ({ev.evidence_tier})
                   </button>
                 ))}
               </div>
@@ -287,7 +302,7 @@ export default function AgentCenter() {
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{selectedWorkflow.description}</p>
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {['Dev 1 SQLite', 'MCP Allowlist Enforced', 'EV-* Hash Verified', 'Safety Gates G1-G4 + C'].map((tag) => (
+              {['Dev 1 canonical', 'MCP Allowlist Enforced', 'EV-* Hash Verified', 'Safety Gates G1-G4 + C'].map((tag) => (
                 <span key={tag} className="rounded-md bg-white px-2 py-1 text-[9px] font-semibold text-slate-500 ring-1 ring-slate-200">{tag}</span>
               ))}
             </div>
@@ -300,14 +315,14 @@ export default function AgentCenter() {
 
         <SectionCard
           className="xl:col-span-5"
-          title="SQLite Agent Runs Log"
+          title="Backend Agent Runs Log"
           subtitle="Live execution telemetry from agent_runs table"
           action={<Badge tone="success">{runList.length} runs</Badge>}
         >
           <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
             {runList.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400">
-                Click "Run Full Agent Workflow" to execute all 8 specialist agents against Dev 1 SQLite.
+                Click "Run Full Agent Workflow" to execute all 8 specialist agents against Dev 1 canonical.
               </div>
             ) : (
               runList.map((run) => (
@@ -336,7 +351,7 @@ export default function AgentCenter() {
           <div className="grid gap-3 sm:grid-cols-2">
             {[
               { icon: Cpu, title: 'Read-only specialist agents', detail: 'Agents cannot fabricate EV-* IDs, promote evidence tiers, or write VerificationEvents.' },
-              { icon: Activity, title: 'Evidence-first resolution', detail: 'Every gate assertion resolves to real documents in SQLite.' },
+              { icon: Activity, title: 'Evidence-first resolution', detail: 'Every gate assertion resolves to real documents in backend.' },
               { icon: CheckCircle2, title: 'Human-in-the-loop approval', detail: 'Non-CLEARED options remain blocked with HTTP 409 until mandatory gates PASS.' },
               { icon: Sparkles, title: 'Canonical transformer + portfolio', detail: 'Supports transformer scenarios A–G and portfolio material reuse.' },
             ].map((rule) => {
@@ -357,7 +372,7 @@ export default function AgentCenter() {
         <SectionCard title="Trigger Portfolio Evaluation" subtitle="Quick scenario actions">
           <div className="space-y-2.5 text-[11px]">
             <div className="flex justify-between border-b border-slate-50 pb-2"><span className="text-slate-500">Selected scenario</span><span className="font-bold text-navy">{scenario}</span></div>
-            <div className="flex justify-between border-b border-slate-50 pb-2"><span className="text-slate-500">SQLite runs recorded</span><span className="font-bold text-navy">{agentRuns.length}</span></div>
+            <div className="flex justify-between border-b border-slate-50 pb-2"><span className="text-slate-500">Backend runs recorded</span><span className="font-bold text-navy">{agentRuns.length}</span></div>
             <div className="flex justify-between pb-1"><span className="text-slate-500">Pending human approvals</span><span className="font-bold text-navy">{stats.pendingApprovals}</span></div>
           </div>
           <button onClick={executeWorkflow} disabled={running} className="btn-primary mt-4 w-full py-2 text-xs">
@@ -370,7 +385,7 @@ export default function AgentCenter() {
         open={Boolean(selectedAgent)}
         onClose={() => setSelectedAgent(null)}
         title={selectedAgent?.name}
-        subtitle="Specialist agent telemetry persisted in SQLite"
+        subtitle="Specialist agent telemetry persisted in backend"
         size="md"
         footer={
           <>
@@ -387,8 +402,8 @@ export default function AgentCenter() {
               <span className="grid h-11 w-11 place-items-center rounded-xl bg-blue-50 text-primary"><Bot size={21} /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm font-bold text-navy">{selectedAgent.short}</p>
-                  <Badge tone="success" dot>{selectedAgent.status}</Badge>
+                  <p className="text-sm font-bold text-navy">{selectedAgent.name || selectedAgent.short}</p>
+                  <Badge tone={selectedAgent.status === 'Registered' || selectedAgent.status === 'Active' ? 'success' : 'warning'} dot>{selectedAgent.status}</Badge>
                 </div>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{selectedAgent.description}</p>
               </div>
@@ -396,8 +411,8 @@ export default function AgentCenter() {
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {[
                 ['Runs', selectedAgent.runs],
-                ['Success', `${selectedAgent.successRate}%`],
-                ['Last run', selectedAgent.lastExecution],
+                ['Success', Number(selectedAgent.runs) > 0 && selectedAgent.successRate !== null && selectedAgent.successRate !== undefined ? `${selectedAgent.successRate}%` : '—'],
+                ['Last run', selectedAgent.lastExecution || 'No runs recorded'],
                 ['Mode', 'FastAPI MCP'],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-lg bg-slate-50 p-2.5">
@@ -414,17 +429,20 @@ export default function AgentCenter() {
         open={Boolean(evidenceModal) || loadingEvidence}
         onClose={() => setEvidenceModal(null)}
         title={evidenceModal ? `Evidence Record · ${evidenceModal.evidence_id}` : 'Loading evidence…'}
-        subtitle="Canonical Dev 1 SQLite Evidence & Source Document"
+        subtitle="Canonical Dev 1 canonical Evidence & Source Document"
         size="md"
       >
         {loadingEvidence ? (
-          <div className="py-8 text-center text-xs text-slate-500">Fetching from Dev 1 SQLite store…</div>
+          <div className="py-8 text-center text-xs text-slate-500">Fetching from Dev 1 canonical store…</div>
         ) : evidenceModal && (
           <div className="space-y-3 text-xs">
             <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-3">
               <div><p className="text-[10px] text-slate-400">Evidence Tier</p><Badge tone="info">{evidenceModal.evidence_tier}</Badge></div>
               <div><p className="text-[10px] text-slate-400">Source Document</p><p className="font-bold text-navy">{evidenceModal.document_id}</p></div>
               <div><p className="text-[10px] text-slate-400">Doc Type</p><p className="font-semibold text-slate-700">{evidenceModal.doc_type}</p></div>
+              {evidenceModal.issuer && (
+                <div><p className="text-[10px] text-slate-400">Issuer</p><p className="font-semibold text-slate-700">{evidenceModal.issuer}</p></div>
+              )}
               <div><p className="text-[10px] text-slate-400">Data Origin</p><p className="font-semibold text-slate-700">{evidenceModal.data_origin}</p></div>
             </div>
             <div className="rounded-xl border border-slate-200 p-3">

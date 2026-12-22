@@ -300,7 +300,7 @@ export default function ProjectDetails() {
 
           <SectionCard
             title="AI Estimation Insight"
-            subtitle="Backend SQLite historical benchmark · requires BOQ validation"
+            subtitle="Backend historical benchmark · requires BOQ validation"
             action={<DemoTag />}
           >
             <div className="flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50/50 p-4">
@@ -310,7 +310,7 @@ export default function ProjectDetails() {
               <div>
                 <p className="text-xs font-bold text-navy">Historical cement baseline for {formatNumber(project.area)} sq. ft.</p>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  Using completed SQLite projects, the preliminary baseline is approximately <strong>{formatNumber(cementEstimate)} cement bags</strong> at {cementRate} bags per sq. ft.
+                  Using completed projects, the preliminary baseline is approximately <strong>{formatNumber(cementEstimate)} cement bags</strong> at {cementRate} bags per sq. ft.
                   This is an area-based estimate, not a BOQ quantity. Confirm structural drawings and specifications before procurement.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -418,7 +418,7 @@ export default function ProjectDetails() {
         </div>
       </div>
 
-      <Modal open={editOpen} onClose={() => setEditOpen(false)} title={`Edit ${project.name}`} subtitle="Changes are saved to SQLite database." size="lg">
+      <Modal open={editOpen} onClose={() => setEditOpen(false)} title={`Edit ${project.name}`} subtitle="Changes are saved to backend." size="lg">
         <ProjectForm
           project={project}
           mode="edit"
@@ -428,7 +428,7 @@ export default function ProjectDetails() {
         />
       </Modal>
 
-      <Modal open={leftoverOpen} onClose={() => setLeftoverOpen(false)} title="Record Completed & Leftover Materials" subtitle="Persists reusable stock and verification/authorization evidence to Dev 1 SQLite." size="md">
+      <Modal open={leftoverOpen} onClose={() => setLeftoverOpen(false)} title="Record Completed & Leftover Materials" subtitle="Persists reusable stock and verification/authorization evidence to Dev 1 canonical." size="md">
         <form onSubmit={handleRecordLeftover} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
@@ -483,7 +483,7 @@ export default function ProjectDetails() {
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setLeftoverOpen(false)} className="btn-secondary text-xs">Cancel</button>
             <button type="submit" disabled={submitting} className="btn-primary text-xs">
-              {submitting ? 'Saving...' : 'Save Leftover to SQLite'}
+              {submitting ? 'Saving...' : 'Save Leftover to backend'}
             </button>
           </div>
         </form>

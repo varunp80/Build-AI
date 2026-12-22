@@ -51,7 +51,7 @@ const notifTone = {
 export default function Topbar({ onMenu, collapsed }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { projects, inventory, recommendations, notifications, user, stats, markNotificationRead, markAllNotificationsRead, addToast, resetDemoData, setSelectedProjectId } = useApp();
+  const { projects, inventory, recommendations, notifications, user, stats, markNotificationRead, markAllNotificationsRead, resetDemoData, setSelectedProjectId, logout, authenticationMode } = useApp();
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -318,8 +318,8 @@ export default function Topbar({ onMenu, collapsed }) {
                 <div className="border-b border-slate-100 px-4 py-3">
                   <p className="text-sm font-bold text-navy">{user.name}</p>
                   <p className="text-[11px] text-slate-500">{user.email}</p>
-                  <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-success">
-                    <Sparkles size={10} /> Live SQLite workspace
+                  <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                    <Sparkles size={10} /> {authenticationMode === 'demo-local' ? 'Demo session · No backend auth' : 'Authenticated session'}
                   </span>
                 </div>
                 <div className="p-1.5">
@@ -336,13 +336,13 @@ export default function Topbar({ onMenu, collapsed }) {
                     onClick={() => { resetDemoData(); setProfileOpen(false); }}
                     className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100"
                   >
-                    <CircleHelp size={14} /> Reset SQLite baseline
+                    <CircleHelp size={14} /> Reset workspace baseline
                   </button>
                   <button
-                    onClick={() => { addToast('info', 'Workspace session', 'FastAPI + SQLite session active.'); setProfileOpen(false); }}
+                    onClick={() => { logout(); setProfileOpen(false); navigate('/login'); }}
                     className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100"
                   >
-                    <LogOut size={14} /> Sign out
+                    <LogOut size={14} /> {authenticationMode === 'demo-local' ? 'End demo session' : 'Sign out'}
                   </button>
                 </div>
               </div>

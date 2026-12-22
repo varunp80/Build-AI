@@ -49,7 +49,7 @@ function Toggle({ checked, onChange, label, description }) {
 }
 
 export default function Settings() {
-  const { settings, user, updateSettings, resetDemoData, backendConnected, apiError, dbPath, projects } = useApp();
+  const { settings, user, updateSettings, resetDemoData, backendConnected, apiError, dbStatus, projects } = useApp();
   const [tab, setTab] = useState('profile');
   const [profile, setProfile] = useState({ ...settings.profile, location: user.location || '' });
   const [company, setCompany] = useState({ ...settings.company });
@@ -102,8 +102,8 @@ export default function Settings() {
     <div className="fade-up">
       <PageHeader
         title="Settings"
-        subtitle="Manage your profile, company information and live FastAPI + SQLite workspace."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'SQLite + FastAPI Live' : 'Offline'}</DemoTag>}
+        subtitle="Manage your profile, company information and live FastAPI workspace."
+        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{dbStatus.liveTag}</DemoTag>}
       />
 
       <div className="grid gap-5 lg:grid-cols-[240px_1fr]">
@@ -124,9 +124,9 @@ export default function Settings() {
             })}
           </nav>
           <div className="mt-2 hidden rounded-lg bg-slate-50 p-3 lg:block">
-            <p className="flex items-center gap-1.5 text-[10px] font-bold text-slate-600"><Info size={11} /> Prototype settings</p>
+            <p className="flex items-center gap-1.5 text-[10px] font-bold text-slate-600"><Info size={11} /> Local-only preferences</p>
             <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
-              Preferences persist in browser localStorage. Backend sync is not connected.
+              Profile, company, notification, and app preferences are stored only in browser <code className="rounded bg-white px-1">localStorage</code>. No backend settings endpoint exists; only the Data &amp; Integration tab queries or resets workspace data.
             </p>
           </div>
         </aside>
@@ -305,7 +305,7 @@ export default function Settings() {
                   />
                 </div>
                 <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-[10px] text-slate-400">Preferences are stored locally and prepared for backend sync.</p>
+                  <p className="text-[10px] text-slate-400">Stored in browser localStorage only (no backend settings API exists).</p>
                   <button onClick={() => updateSettings('preferences', preferences)} className="btn-primary text-xs"><Save size={14} /> Save Preferences</button>
                 </div>
               </SectionCard>
@@ -317,17 +317,17 @@ export default function Settings() {
 
           {tab === 'data' && (
             <div className="space-y-5">
-              <SectionCard title="Backend Integration" subtitle="Live connection to FastAPI Orchestrator & Dev 1 SQLite">
+              <SectionCard title="Backend Integration" subtitle="Live connection to FastAPI Orchestrator">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="rounded-xl border border-slate-200 p-4">
                     <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">API base URL</p>
                     <p className="mt-1 break-all font-mono text-[11px] font-semibold text-navy">{API_BASE_URL}</p>
-                    {dbPath && <p className="mt-1 break-all font-mono text-[10px] text-slate-500">DB: {dbPath}</p>}
+                    <p className="mt-1 text-[10px] text-slate-500">{dbStatus.footerLabel}</p>
                   </div>
                   <div className="rounded-xl border border-slate-200 p-4">
                     <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Backend health</p>
                     <div className="mt-1 flex items-center gap-2">
-                      <Badge tone={backendConnected ? 'success' : 'danger'} dot>{backendConnected ? 'Connected · SQLite Active' : 'Disconnected'}</Badge>
+                      <Badge tone={backendConnected ? 'success' : 'danger'} dot>{backendConnected ? `Connected · ${dbStatus.dbLabel}` : 'Disconnected'}</Badge>
                     </div>
                     {!backendConnected && apiError && (
                       <p className="mt-1 break-words text-[10px] text-red-600">{apiError}</p>
@@ -337,22 +337,22 @@ export default function Settings() {
                 <div className="mt-4 rounded-xl bg-slate-50 p-4">
                   <p className="text-xs font-bold text-navy">Integrated backend endpoints</p>
                   <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                    {['Projects CRUD + Leftover Recording', 'Historical Analysis', 'Material Requirement Engine', 'Inventory Updates', 'Supplier Comparison', 'Recovery & T1/T2 Gate Enforcement', '5-Agent Orchestrator & EV-* Evidence', 'Safety-Gate Decision Center'].map((item) => (
+                    {['Projects CRUD + Leftover Recording', 'Historical Analysis', 'Material Requirement Engine', 'Inventory Updates', 'Supplier Comparison', 'Recovery & T1/T2 Gate Enforcement', '8-Agent Orchestrator & EV-* Evidence', 'Safety-Gate Decision Center'].map((item) => (
                       <p key={item} className="flex items-center gap-1.5 text-[11px] text-slate-500"><CheckCircle2 size={11} className="text-success" /> {item}</p>
                     ))}
                   </div>
                 </div>
               </SectionCard>
 
-              <SectionCard title="Workspace Baseline Reset" subtitle="Restore default SQLite seed records via POST /api/v1/workspace/reset-demo">
+              <SectionCard title="Workspace Baseline Reset" subtitle="Restore default workspace seed records via POST /api/v1/workspace/reset-demo">
                 <div className="flex flex-col gap-3 rounded-xl border border-red-100 bg-red-50/40 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <p className="text-xs font-bold text-red-800">Reset SQLite workspace baseline</p>
+                    <p className="text-xs font-bold text-red-800">Reset workspace baseline</p>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-red-700/80">
-                      Restores baseline projects, inventory, recovery lots, and transformer evidence in SQLite.
+                      Restores baseline projects, inventory, recovery lots, and transformer evidence in backend.
                     </p>
                   </div>
-                  <button onClick={() => setResetOpen(true)} className="btn-danger shrink-0 text-xs">Reset SQLite Baseline</button>
+                  <button onClick={() => setResetOpen(true)} className="btn-danger shrink-0 text-xs">Reset Workspace Baseline</button>
                 </div>
               </SectionCard>
             </div>
@@ -376,7 +376,7 @@ export default function Settings() {
         <div className="rounded-xl border border-red-100 bg-red-50/50 p-4">
           <p className="text-xs font-bold text-red-800">All local changes will be removed</p>
           <ul className="mt-2 space-y-1 text-[11px] text-red-700">
-            {['Projects you created or edited', 'Inventory updates and material additions', 'Recommendation decisions and transfer records', 'Notification, profile and preference changes'].map((item) => (
+            {['Projects you created or edited in backend', 'Inventory updates and material additions in backend', 'Recommendation decisions and transfer records in backend', 'Transformer evidence restored to baseline (browser localStorage preferences are separate)'].map((item) => (
               <li key={item} className="flex items-center gap-1.5"><X size={10} /> {item}</li>
             ))}
           </ul>

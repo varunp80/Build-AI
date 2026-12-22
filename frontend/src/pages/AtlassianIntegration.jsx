@@ -7,6 +7,7 @@ import {
   Copy,
   FileText,
   FolderKanban,
+  Info,
   Link,
   Loader2,
   RefreshCw,
@@ -32,7 +33,7 @@ const integrations = [
     instance: 'nexuscycle.atlassian.net',
     projects: 4,
     documents: 0,
-    statusText: 'Connected · Sync active',
+    statusText: 'Demo preview (not live)',
   },
   {
     id: 'confluence',
@@ -44,7 +45,7 @@ const integrations = [
     instance: 'nexuscycle.atlassian.net/wiki',
     projects: 0,
     documents: 18,
-    statusText: 'Connected · Sync active',
+    statusText: 'Demo preview (not live)',
   },
 ];
 
@@ -148,9 +149,7 @@ export default function AtlassianIntegration() {
   const runSync = async () => {
     setSyncing(true);
     try {
-      addToast('success', 'Atlassian sync complete', 'Jira and Confluence records refreshed from the demo workspace.');
-    } catch (err) {
-      addToast('error', 'Sync failed', err.message);
+      addToast('info', 'Demo sync preview', 'Simulated refresh only — no live Jira or Confluence API call was made from this SPA page.');
     } finally {
       setSyncing(false);
     }
@@ -158,7 +157,7 @@ export default function AtlassianIntegration() {
 
   const createTask = (task) => {
     setTaskModal(null);
-    addToast('success', 'Task created', `${task.title} has been created in ${task.source.split(' ')[0]}.`);
+    addToast('info', 'Demo task preview', `"${task.title}" was previewed locally only — no issue or page was created in Jira or Confluence.`);
   };
 
   const projectColumns = [
@@ -188,7 +187,7 @@ export default function AtlassianIntegration() {
       <PageHeader
         title="Atlassian Integration"
         subtitle="Connect Jira and Confluence to track construction work and documentation alongside material intelligence."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Integration ready' : 'Offline'}</DemoTag>}
+        badge={<DemoTag tone="amber">Demo Preview · Not Wired to Jira API</DemoTag>}
         actions={
           <>
             <button onClick={runSync} disabled={syncing} className="btn-secondary">
@@ -214,8 +213,8 @@ export default function AtlassianIntegration() {
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">{integration.description}</p>
                 </div>
-                <Badge tone={integration.connected ? 'success' : 'danger'} dot>
-                  {integration.connected ? 'Connected' : 'Disconnected'}
+                <Badge tone="warning" dot>
+                  Demo preview
                 </Badge>
               </div>
               <div className="space-y-2 text-xs text-slate-500">
@@ -316,7 +315,7 @@ export default function AtlassianIntegration() {
             ))}
           </div>
           <button
-            onClick={() => addToast('info', 'Generate', 'New AI task suggestions will appear as recommendations are reviewed.')}
+            onClick={() => addToast('info', 'Demo preview', 'Suggestions shown here are static demo examples; live Jira recommendations run through the Forge app and POST /api/v1/jira/recommendation.')}
             className="btn-secondary mt-3 w-full py-2 text-xs"
           >
             <Sparkles size={13} /> Refresh suggestions
@@ -330,10 +329,9 @@ export default function AtlassianIntegration() {
             <Info size={18} />
           </span>
           <div>
-            <p className="text-sm font-bold text-navy">Atlassian integration is not yet wired to a live backend.</p>
+            <p className="text-sm font-bold text-navy">This SPA page is a static demo preview (live Jira integration runs via Forge).</p>
             <p className="mt-0.5 text-[10px] leading-relaxed text-blue-700">
-              Jira and Confluence connection status, linked records and AI task suggestions are shown with clearly labeled demo data. When the FastAPI backend is available,
-              connection management and sync will call the integration endpoints. No data is written to Jira or Confluence from this frontend demo.
+              All Jira/Confluence statuses, linked records, and task suggestions shown above are static demo data; no live Atlassian API calls or writes occur here. Real Jira integration is handled server-side by the Atlassian Forge app calling <code className="rounded bg-white px-1">POST /api/v1/jira/recommendation</code>.
             </p>
           </div>
         </div>

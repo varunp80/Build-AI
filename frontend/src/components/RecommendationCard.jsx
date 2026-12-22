@@ -1,12 +1,14 @@
 import { Bot, CheckCircle2, ChevronDown, ChevronUp, Eye, ShieldAlert, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import Badge, { riskTone, statusTone } from './Badge';
+import { approvalBlockReason } from '../utils/recommendationSafety';
 
 export default function RecommendationCard({ recommendation, onApprove, onReject, onReview, onInspect, onInspectEvidence, compact = false }) {
   const [expanded, setExpanded] = useState(false);
   const rec = recommendation;
   const decided = !['pending', 'review'].includes(rec.status);
   const gateEntries = Object.entries(rec.gates || {});
+  const blockReason = approvalBlockReason(rec);
 
   return (
     <article className="card overflow-hidden">
@@ -19,6 +21,12 @@ export default function RecommendationCard({ recommendation, onApprove, onReject
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={statusTone(rec.status)} dot>{rec.status === 'review' ? 'In review' : rec.status.charAt(0).toUpperCase() + rec.status.slice(1)}</Badge>
+                {rec.localOnly && (
+                  <Badge tone="warning">{String(rec.id || '').startsWith('risk-') ? 'Derived alert (local)' : 'Local demo'}</Badge>
+                )}
+                {!rec.localOnly && String(rec.title || '').startsWith('Demo — ') && (
+                  <Badge tone="warning">Demo draft (ungated)</Badge>
+                )}
                 {rec.optionTier && (
                   <Badge tone={rec.optionTier === 'CLEARED' ? 'success' : rec.optionTier === 'ELIMINATED' ? 'danger' : 'warning'}>
                     {rec.optionTier}
@@ -53,6 +61,12 @@ export default function RecommendationCard({ recommendation, onApprove, onReject
                 </Badge>
               );
             })}
+          </div>
+        )}
+
+        {blockReason && (
+          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] font-semibold text-amber-800">
+            <ShieldAlert size={12} className="mr-1 inline" /> {blockReason}
           </div>
         )}
 
@@ -114,8 +128,14 @@ export default function RecommendationCard({ recommendation, onApprove, onReject
         <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
           {!decided ? (
             <>
-              <button type="button" onClick={() => onApprove?.(rec)} className="btn-primary flex-1 py-2 text-xs sm:flex-none">
-                <CheckCircle2 size={14} /> Approve
+              <button
+                type="button"
+                onClick={() => onApprove?.(rec)}
+                disabled={Boolean(blockReason)}
+                title={blockReason || 'Approve recommendation'}
+                className="btn-primary flex-1 py-2 text-xs sm:flex-none disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <CheckCircle2 size={14} /> {blockReason ? 'Approval blocked' : 'Approve'}
               </button>
               <button type="button" onClick={() => onReject?.(rec)} className="btn-secondary flex-1 py-2 text-xs sm:flex-none">
                 <XCircle size={14} /> Reject

@@ -70,7 +70,7 @@ export default function Recovery() {
       const data = await refreshWorkspace({ silent: true });
       addToast(
         data?.recoveryMatches?.length ? 'success' : 'info',
-        `${data?.recoveryMatches?.length || 0} recovery match(es) computed by SQLite backend`,
+        `${data?.recoveryMatches?.length || 0} recovery match(es) computed by backend`,
         'Evaluated G1 physical verification, G3 condition, and G4 authorization gates.',
       );
     } catch (err) {
@@ -125,7 +125,7 @@ export default function Recovery() {
     <div className="fade-up">
       <PageHeader
         title="Material Recovery"
-        subtitle="Backend SQLite surplus-to-requirement matching with T1 physical verification and T2 transfer gate enforcement."
+        subtitle="Backend surplus-to-requirement matching with T1 physical verification and T2 transfer gate enforcement."
         badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Gate-Enforced Recovery' : 'Offline'}</DemoTag>}
         actions={
           <button onClick={runMatchScan} disabled={refreshing} className="btn-primary">
@@ -157,7 +157,7 @@ export default function Recovery() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
           { label: 'Available Surplus', value: totalAvailable, sub: 'Sites with reusable surplus', icon: PackageCheck, tone: 'bg-emerald-50 text-success' },
-          { label: 'Surplus Value', value: formatCurrency(surplusValue, true), sub: 'Tracked in SQLite', icon: Recycle, tone: 'bg-blue-50 text-primary' },
+          { label: 'Surplus Value', value: formatCurrency(surplusValue, true), sub: 'Tracked in backend', icon: Recycle, tone: 'bg-blue-50 text-primary' },
           { label: 'Open Requirements', value: requiredRecovery.filter((i) => i.quantity > 0).length, sub: 'Sites requesting material', icon: Building2, tone: 'bg-amber-50 text-warning' },
           { label: 'Recorded Transfers', value: approvedTransfers.length, sub: 'Audited in workspace_recovery_transfers', icon: Truck, tone: 'bg-violet-50 text-violet-600' },
         ].map((stat) => {
@@ -180,7 +180,7 @@ export default function Recovery() {
       <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
         <SectionCard
           title="Available Surplus Lots"
-          subtitle="Click Verify T1/T2 to ingest physical verification & transfer consent in Dev 1 SQLite"
+          subtitle="Click Verify T1/T2 to ingest physical verification & transfer consent in Dev 1 canonical"
           action={<Badge tone="success" dot>{totalAvailable} sources</Badge>}
           bodyClassName="pt-3"
         >
@@ -269,7 +269,7 @@ export default function Recovery() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-navy">Backend Recovery Matches & Safety Gates</h2>
-                <p className="text-[11px] text-slate-500">{recoveryMatches.length} match(es) computed from SQLite recovery records.</p>
+                <p className="text-[11px] text-slate-500">{recoveryMatches.length} match(es) computed from backend recovery records.</p>
               </div>
             </div>
             <div className="grid gap-4 lg:grid-cols-2">
@@ -407,7 +407,7 @@ export default function Recovery() {
         open={Boolean(verifyTarget)}
         onClose={() => setVerifyTarget(null)}
         title={`Verify T1 & Authorize T2 · ${verifyTarget?.material}`}
-        subtitle="Writes immutable PHYSICAL_VERIFICATION_RECORD & AUTHORIZATION_OR_CONSENT documents to Dev 1 SQLite."
+        subtitle="Writes immutable PHYSICAL_VERIFICATION_RECORD & AUTHORIZATION_OR_CONSENT documents to Dev 1 canonical."
         size="md"
       >
         {verifyTarget && (

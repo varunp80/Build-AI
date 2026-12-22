@@ -211,7 +211,7 @@ export default function MaterialIntelligence() {
       }
     }
     setBoqOpen(false);
-    addToast('success', 'BOQ imported to SQLite', `${parsedRows.length} requirement lines persisted.`);
+    addToast('success', 'BOQ imported to backend', `${parsedRows.length} requirement lines persisted.`);
   };
 
   const executeBackendCalc = async (target, area, reqOverride, includeStore) => {
@@ -243,14 +243,14 @@ export default function MaterialIntelligence() {
         gateWarnings: line.gateWarnings || [],
         breakdown: [
           { label: 'Required quantity', value: `${formatNumber(line.required)} ${line.unit}` },
-          { label: 'SQLite leftover stock', value: `${formatNumber(line.availableLeftover)} ${line.unit}` },
+          { label: 'Backend leftover stock', value: `${formatNumber(line.availableLeftover)} ${line.unit}` },
           { label: 'Verified leftover (G1/G4 pass)', value: `${formatNumber(line.verifiedLeftover)} ${line.unit}` },
           { label: 'Usable stock deducted', value: `${formatNumber(line.usableLeftover)} ${line.unit}` },
           { label: 'Recommended new purchase', value: `${formatNumber(line.recommendedNewPurchase)} ${line.unit}` },
         ],
         historicalUsed: histRes.comparableProjects || [],
         assumptions: [
-          'Calculated server-side by POST /api/v1/materials/calculate against Dev 1 SQLite records.',
+          'Calculated server-side by POST /api/v1/materials/calculate against Dev 1 canonical records.',
           ...(line.gateWarnings?.length ? line.gateWarnings : ['All available leftover lots passed safety gate checks or were itemized.']),
         ],
       });
@@ -345,8 +345,8 @@ export default function MaterialIntelligence() {
     <div className="fade-up">
       <PageHeader
         title="Material Intelligence"
-        subtitle="Track requirements, inventory and purchase gaps calculated by the FastAPI SQLite engine."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'SQLite Requirement Engine' : 'Offline'}</DemoTag>}
+        subtitle="Track requirements, inventory and purchase gaps calculated by the FastAPI backend."
+        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Requirement Engine' : 'Offline'}</DemoTag>}
         actions={
           <>
             <button onClick={() => setAddOpen(true)} className="btn-secondary"><Plus size={15} /> Add Material</button>
@@ -453,7 +453,7 @@ export default function MaterialIntelligence() {
               </button>
             ))}
           </div>
-          <InfoBanner tone="info" title="Live SQLite Inventory">
+          <InfoBanner tone="info" title="Live backend Inventory">
             Requirement calculations run in FastAPI against verified leftover lots and unreserved store inventory.
           </InfoBanner>
         </SectionCard>
@@ -523,7 +523,7 @@ export default function MaterialIntelligence() {
               <input id="update-leftover" type="number" min="0" value={updateLeftover} onChange={(e) => setUpdateLeftover(e.target.value)} className="input" />
             </div>
           </div>
-          <p className="text-[10px] text-slate-400">Changes persist directly to SQLite (`{selectedUpdateMaterial?.unit}`).</p>
+          <p className="text-[10px] text-slate-400">Changes persist directly to backend (`{selectedUpdateMaterial?.unit}`).</p>
           <div>
             <label className="label" htmlFor="update-note">Note (optional)</label>
             <textarea id="update-note" rows={2} value={updateNote} onChange={(e) => setUpdateNote(e.target.value)} className="input resize-none" placeholder="Reason for adjustment, issue slip reference..." />
@@ -644,7 +644,7 @@ export default function MaterialIntelligence() {
           )}
 
           <InfoBanner tone="info" title="BOQ CSV Upload">
-            Reads CSV rows (Material, Required, Unit) and persists requirement quantities directly to SQLite.
+            Reads CSV rows (Material, Required, Unit) and persists requirement quantities directly to backend.
           </InfoBanner>
         </div>
       </Modal>
@@ -777,7 +777,7 @@ export default function MaterialIntelligence() {
               </div>
             </div>
 
-            <InfoBanner tone="success" title="Backend SQLite Calculation Complete">
+            <InfoBanner tone="success" title="Backend Calculation Complete">
               Calculated server-side via <code className="rounded bg-white px-1">POST /api/v1/materials/calculate</code>. Estimated recovery savings: <strong>{formatCurrency(analysis.estimatedSavings || 0)}</strong>.
             </InfoBanner>
           </div>

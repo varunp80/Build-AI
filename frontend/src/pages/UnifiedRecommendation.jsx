@@ -22,6 +22,12 @@ import PageHeader from '../components/PageHeader';
 import Badge, { riskTone, statusTone } from '../components/Badge';
 import { SectionCard, DemoTag, InfoBanner, LoadingState, EmptyState } from '../components/Ui';
 import { formatCurrency, formatNumber } from '../utils/format';
+import {
+  AGENT_IDS,
+  agentCompleteness,
+  agentStatusLabel,
+  agentStatusTone,
+} from '../utils/agentStatus';
 
 const GATE_LABELS = {
   G1_AVAILABILITY: 'G1 · Availability',
@@ -55,14 +61,17 @@ export default function UnifiedRecommendation() {
   const runWorkflow = async () => {
     setRefreshing(true);
     try {
-      await runAgentWorkflow({
+      const result = await runAgentWorkflow({
         requestText: 'Evaluate equipment reuse decision',
         receivingProjectId: 'PRJ-TX-RECV',
         requirementId: 'REQ-TX-RECV-01',
         equipmentClass: 'TRANSFORMER',
         priority: 'SCHEDULE',
       });
-      addToast('success', 'Unified recommendation regenerated', 'All 8 agents executed and results aggregated.');
+      const completeness = agentCompleteness(result?.recommendation);
+      if (completeness.isComplete) {
+        addToast('success', 'Unified recommendation regenerated', 'All 8 agents reported COMPLETE.');
+      }
     } catch (err) {
       addToast('error', 'Workflow failed', err.message);
     } finally {
@@ -330,42 +339,53 @@ export default function UnifiedRecommendation() {
       </SectionCard>
 
       {/* Agent Contributions */}
-      <SectionCard
-        title="Agent Contributions (All 8 Agents)"
-        subtitle="Per-agent execution status, evidence traceability, and gate findings."
-        bodyClassName="p-0"
-      >
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-4 p-4">
-          {[
-            'discover_assets',
-            'assess_interoperability',
-            'assess_condition',
-            'assess_transfer_authorization',
-            'analyse_procurement',
-            'waste_intelligence',
-            'project_risk',
-            'construction_memory',
-          ].map((agentId) => {
-            const c = contributions.find((x) => x.agent_id === agentId) || {};
-            const status = c.status || '—';
-            return (
-              <div key={agentId} className="rounded-xl border border-slate-200 p-4">
-                <div className="flex items-start justify-between gap-2 mb-1">
-                  <p className="text-[10px] font-bold text-navy">{agentId.replace(/_/g, ' ')}</p>
-                  <Badge tone={status === 'COMPLETE' ? 'success' : status === 'PARTIAL' ? 'warning' : 'danger'}>
-                    {status}
-                  </Badge>
-                </div>
-                <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] text-slate-600">
-                  <span>{c.evidence_count || 0} evidence</span>
-                  <span>{c.gate_findings_count || 0} gates</span>
-                  {c.has_errors && <span className="text-red-600">errors</span>}
-                </div>
+      {(() => {
+        const completeness = agentCompleteness(rec);
+        return (
+          <SectionCard
+            title="Agent Contributions (All 8 Agents)"
+            subtitle={`${completeness.reported}/${completeness.total} reported · per-agent execution status, evidence traceability, and gate findings.`}
+            bodyClassName="p-0"
+          >
+            {!completeness.isComplete && (
+              <div className="px-4 pt-4">
+                <InfoBanner tone="warning" title="Incomplete eight-agent analysis">
+                  {completeness.missing.length > 0 && `Missing: ${completeness.missing.join(', ')}. `}
+                  {completeness.nonComplete.length > 0 && `Non-COMPLETE: ${completeness.nonComplete.join(', ')}. `}
+                  Do not treat missing or partial agents as cleared.
+                </InfoBanner>
               </div>
-            );
-          })}
-        </div>
-      </SectionCard>
+            )}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-4 p-4">
+              {AGENT_IDS.map((agentId) => {
+                const c = completeness.byId[agentId] || null;
+                const status = agentStatusLabel(c);
+                return (
+                  <div key={agentId} className="rounded-xl border border-slate-200 p-4">
+                    <div className="flex items-start justify-between gap-2 mb-1">
+                      <p className="text-[10px] font-bold text-navy">{agentId.replace(/_/g, ' ')}</p>
+                      <Badge tone={agentStatusTone(status)}>
+                        {status}
+                      </Badge>
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] text-slate-600">
+                      {c ? (
+                        <>
+                          <span>{c.evidence_count ?? 0} evidence</span>
+                          <span>{c.gate_findings_count ?? 0} gates</span>
+                          {c.has_errors && <span className="text-red-600">errors</span>}
+                        </>
+                      ) : (
+                        <span className="text-slate-400">No contribution returned</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </SectionCard>
+        );
+      })()}
 
       {/* Waste Intelligence */}
       {waste && (
@@ -489,7 +509,7 @@ export default function UnifiedRecommendation() {
       {/* Agent Runs */}
       <SectionCard
         title="Agent Execution Runs"
-        subtitle="SQLite-recorded agent runs from this workflow."
+        subtitle="Backend-recorded agent runs from this workflow."
         bodyClassName="p-0"
       >
         <div className="p-4">

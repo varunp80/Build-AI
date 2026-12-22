@@ -111,7 +111,7 @@ export function Tabs({ tabs, value, onChange }) {
   );
 }
 
-export function DemoTag({ children = 'FastAPI · SQLite Live', tone = 'emerald' }) {
+export function DemoTag({ children = 'FastAPI · Live', tone = 'emerald' }) {
   const styles =
     tone === 'warning' || tone === 'danger'
       ? 'bg-red-50 text-danger ring-1 ring-red-200'

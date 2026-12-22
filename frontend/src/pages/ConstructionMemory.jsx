@@ -35,7 +35,7 @@ import { formatCurrency, formatNumber, formatDate } from '../utils/format';
 
 export default function ConstructionMemory() {
   const {
-    portfolioProjects,
+    projects: portfolioProjects,
     constructionMemory,
     getConstructionMemory,
     backendConnected,

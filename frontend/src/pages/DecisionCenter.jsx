@@ -19,6 +19,7 @@ import Modal from '../components/Modal';
 import Badge from '../components/Badge';
 import { SectionCard, DemoTag, InfoBanner, EmptyState, Tabs } from '../components/Ui';
 import { formatNumber } from '../utils/format';
+import { approvalBlockReason } from '../utils/recommendationSafety';
 
 export default function DecisionCenter() {
   const { recommendations, decideRecommendation, getEvidenceDetail, backendConnected, stats, addToast } = useApp();
@@ -61,6 +62,12 @@ export default function DecisionCenter() {
 
   const confirmDecision = async () => {
     if (!decisionModal) return;
+    const blockReason = approvalBlockReason(decisionModal.rec);
+    if (decisionModal.decision === 'approved' && blockReason) {
+      setGateBlockMsg(blockReason);
+      addToast('error', 'Safety gate blocked', blockReason);
+      return;
+    }
     const trimmed = note.trim();
     if (decisionModal.decision === 'review' && !trimmed) {
       addToast('error', 'Review note required', 'Explain what additional review is needed before submitting.');
@@ -75,6 +82,8 @@ export default function DecisionCenter() {
       if (err.status === 409) {
         setGateBlockMsg(err.message);
         setDecisionModal(null);
+      } else {
+        addToast('error', 'Decision failed', err.message);
       }
     }
   };
@@ -106,12 +115,13 @@ export default function DecisionCenter() {
     rejected: { title: 'Reject recommendation', verb: 'Reject', tone: 'danger' },
     review: { title: 'Request further review', verb: 'Request Review', tone: 'secondary' },
   };
+  const decisionBlockReason = decisionModal ? approvalBlockReason(decisionModal.rec) : null;
 
   return (
     <div className="fade-up">
       <PageHeader
         title="Decision Center"
-        subtitle="Review 8-agent recommendations, inspect EV-* SQLite evidence and enforce safety gates before human approval."
+        subtitle="Review 8-agent recommendations, inspect EV-* backend evidence and enforce safety gates before human approval."
         badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Gate-Enforced Approvals' : 'Offline'}</DemoTag>}
         actions={
           <>
@@ -149,7 +159,7 @@ export default function DecisionCenter() {
         <div>
           <p className="text-xs font-bold text-navy">Agents recommend. People decide. Mandatory gates block unsafe approvals.</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">
-            Non-CLEARED options (e.g., UNRESOLVED G1/G4 or FAIL G2/C) are rejected by FastAPI with HTTP 409 until verified evidence is stored.
+            Non-CLEARED or ungated recommendations (e.g., UNRESOLVED G1/G4 or FAIL G2/C) are rejected by FastAPI with HTTP 409 until verified evidence is stored.
           </p>
         </div>
       </div>
@@ -230,7 +240,7 @@ export default function DecisionCenter() {
             ))}
           </div>
           <InfoBanner tone="info" title="FastAPI Safety Gate Policy">
-            Recommendations are backed by Dev 1 SQLite evidence records and multi-agent gate findings (G1–G4 & Commercial).
+            Recommendations are backed by Dev 1 canonical evidence records and multi-agent gate findings (G1–G4 & Commercial).
           </InfoBanner>
         </SectionCard>
 
@@ -267,6 +277,7 @@ export default function DecisionCenter() {
             <button onClick={() => setDecisionModal(null)} className="btn-secondary text-xs">Cancel</button>
             <button
               onClick={confirmDecision}
+              disabled={decisionModal?.decision === 'approved' && Boolean(decisionBlockReason)}
               className={decisionModal?.decision === 'rejected' ? 'btn-danger text-xs' : decisionModal?.decision === 'review' ? 'btn-secondary text-xs' : 'btn-primary text-xs'}
             >
               {decisionModal && decisionCopy[decisionModal.decision].verb}
@@ -289,7 +300,12 @@ export default function DecisionCenter() {
               <label className="label" htmlFor="decision-note">Decision note {decisionModal.decision === 'review' ? '*' : '(optional)'}</label>
               <textarea id="decision-note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} className="input resize-none" placeholder={decisionModal.decision === 'review' ? 'Explain what additional review is required...' : 'Reason, conditions or verification steps...'} />
             </div>
-            {decisionModal.decision === 'approved' && (
+            {decisionModal.decision === 'approved' && decisionBlockReason && (
+              <InfoBanner tone="danger" title="Approval blocked by safety gates">
+                {decisionBlockReason} Request review or reject instead; the backend must still approve or block the decision.
+              </InfoBanner>
+            )}
+            {decisionModal.decision === 'approved' && !decisionBlockReason && (
               <InfoBanner tone="success" title="Approval records intent only">
                 This demo does not create a purchase order or move physical materials. Execution remains a separate operational step.
               </InfoBanner>
@@ -312,7 +328,7 @@ export default function DecisionCenter() {
         open={auditOpen}
         onClose={() => setAuditOpen(false)}
         title="Decision Audit"
-        subtitle="Human decisions persisted in SQLite workspace_recommendations"
+        subtitle="Human decisions persisted in backend workspace_recommendations"
         size="lg"
         footer={<button onClick={() => setAuditOpen(false)} className="btn-secondary text-xs">Close</button>}
       >
@@ -344,7 +360,7 @@ export default function DecisionCenter() {
         open={Boolean(evidenceModal)}
         onClose={() => setEvidenceModal(null)}
         title={evidenceModal ? `Evidence · ${evidenceModal.evidence_id}` : 'Evidence'}
-        subtitle="Verified record from Dev 1 SQLite store"
+        subtitle="Verified record from Dev 1 canonical store"
         size="md"
       >
         {evidenceModal && (

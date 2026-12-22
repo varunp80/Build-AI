@@ -19,7 +19,7 @@ import PageHeader from '../components/PageHeader';
 import Badge, { riskTone, statusTone } from '../components/Badge';
 import DataTable from '../components/DataTable';
 import Modal from '../components/Modal';
-import { SectionCard, DemoTag, InfoBanner, ProgressBar, LoadingState } from '../components/Ui';
+import { SectionCard, DemoTag, InfoBanner, ProgressBar, LoadingState, EmptyState } from '../components/Ui';
 import { VarianceChart } from '../components/Charts';
 import { formatCurrency, formatNumber } from '../utils/format';
 
@@ -40,7 +40,7 @@ export default function WasteIntelligence() {
   const [projectFilter, setProjectFilter] = useState('All projects');
   const [selectedMaterial, setSelectedMaterial] = useState('Cement');
   const [analysing, setAnalysing] = useState(false);
-  const [lastRun, setLastRun] = useState('Live SQLite');
+  const [lastRun, setLastRun] = useState('Live backend');
   const [reviewModal, setReviewModal] = useState(null);
   const [createdReviews, setCreatedReviews] = useState([]);
 
@@ -54,9 +54,9 @@ export default function WasteIntelligence() {
           ...r,
           project: proj?.name || r.project || 'Portfolio',
           difference: diff,
-          damaged: Math.round((r.unexplained || 0) * 0.4 * 10) / 10,
+          damaged: r.damaged !== undefined && r.damaged !== null ? Number(r.damaged) : null,
           hypotheses: [
-            { label: 'Estimation error', likelihood: absVar >= 8 ? 'High' : 'Medium', note: `Planned vs actual variance of ${r.variance}% observed in SQLite records.` },
+            { label: 'Estimation error', likelihood: absVar >= 8 ? 'High' : 'Medium', note: `Planned vs actual variance of ${r.variance}% observed in backend records.` },
             { label: 'Incorrect inventory records', likelihood: r.leftover > 0 ? 'Medium' : 'Low', note: `${formatNumber(r.leftover || 0)} ${r.unit} recorded as site leftover.` },
           ],
         };
@@ -77,9 +77,10 @@ export default function WasteIntelligence() {
     }),
     [filteredRecords],
   );
+  const hasRecords = filteredRecords.length > 0;
   const record = filteredRecords.find((item) => item.material === selectedMaterial)
     || filteredRecords[0]
-    || { material: selectedMaterial, project: 'Portfolio', unit: 'units', planned: 0, actual: 0, difference: 0, damaged: 0, unexplained: 0, costImpact: 0, variance: 0, hypotheses: [] };
+    || { material: selectedMaterial, project: 'Portfolio', unit: 'units', planned: 0, actual: 0, difference: 0, damaged: null, unexplained: 0, costImpact: 0, variance: 0, hypotheses: [] };
   const inventoryItem = inventory.find((item) => item.name === record.material);
   const variance = record.actual - record.planned;
   const variancePct = record.planned ? Math.round((variance / record.planned) * 1000) / 10 : 0;
@@ -92,7 +93,7 @@ export default function WasteIntelligence() {
     try {
       await getWasteIntelligence(projectIds);
       setLastRun(new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
-      addToast('success', 'Waste intelligence analysis complete', 'Variance and root causes computed from live SQLite data via Waste Intelligence Agent.');
+      addToast('success', 'Waste intelligence analysis complete', 'Variance and root causes computed from live backend data via Waste Intelligence Agent.');
     } catch (err) {
       addToast('error', 'Waste intelligence failed', err.message);
     } finally {
@@ -109,7 +110,7 @@ export default function WasteIntelligence() {
       ['Material', 'Project', 'Planned', 'Actual', 'Difference', 'Variance %', 'Damaged', 'Unexplained', 'Cost impact', 'Severity'],
       ...analysis.records.map((item) => [
         item.material, item.project, item.planned, item.actual, item.difference,
-        `${item.variance}%`, item.damaged, item.unexplained, item.costImpact, item.severity,
+        `${item.variance}%`, item.damaged === null ? 'Not reported' : item.damaged, item.unexplained, item.costImpact, item.severity,
       ]),
       [],
       ['Note', 'Possible causes are hypotheses only and require site reconciliation.'],
@@ -148,7 +149,8 @@ export default function WasteIntelligence() {
       risk: Math.abs(variancePct) >= 10 ? 'High' : 'Medium',
       assumptions: ['Site issue records reflect physical dispatches', 'Physical site count required before closing variance'],
       impact: `${formatCurrency(record.costImpact)} cost exposure`,
-      gates: { G1_AVAILABILITY: 'UNRESOLVED', G3_CONDITION: 'PASS', G4_AUTHORIZATION: 'PASS' },
+      // Investigation drafts have no verified gate evidence and must not assert PASS gates.
+      gates: { G1_AVAILABILITY: 'UNRESOLVED' },
     });
     setCreatedReviews((prev) => [...prev, reviewId]);
     setReviewModal(null);
@@ -173,7 +175,7 @@ export default function WasteIntelligence() {
       header: 'Variance',
       render: (item) => <Badge tone={Math.abs(item.variance) >= 10 ? 'danger' : Math.abs(item.variance) >= 5 ? 'warning' : 'success'}>{item.variance > 0 ? '+' : ''}{item.variance}%</Badge>,
     },
-    { key: 'damaged', header: 'Damaged', render: (item) => <span className="text-xs text-slate-500">{formatNumber(item.damaged)}</span> },
+    { key: 'damaged', header: 'Damaged', render: (item) => <span className="text-xs text-slate-500">{item.damaged === null ? 'Not reported' : formatNumber(item.damaged)}</span> },
     { key: 'unexplained', header: 'Unexplained', render: (item) => <span className="text-xs font-semibold text-warning">{formatNumber(item.unexplained)}</span> },
     { key: 'cost', header: 'Cost impact', align: 'right', render: (item) => <span className="text-xs font-semibold text-slate-600">{formatCurrency(item.costImpact)}</span> },
     {
@@ -187,8 +189,8 @@ export default function WasteIntelligence() {
     <div className="fade-up">
       <PageHeader
         title="Waste Intelligence"
-        subtitle="Investigate SQLite consumption variances between planned and actual quantities without treating hypotheses as facts."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'SQLite Waste Engine' : 'Offline'}</DemoTag>}
+        subtitle="Investigate backend consumption variances between planned and actual quantities without treating hypotheses as facts."
+        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'Waste Engine' : 'Offline'}</DemoTag>}
         actions={
           <>
             <button onClick={exportReport} className="btn-secondary"><Download size={15} /> Export Report</button>
@@ -230,7 +232,20 @@ export default function WasteIntelligence() {
       </div>
 
       {analysing ? (
-        <div className="card mb-5"><LoadingState label="Reconciling SQLite consumption records…" description="Comparing planned, actual, leftover and unexplained quantities." /></div>
+        <div className="card mb-5"><LoadingState label="Reconciling backend consumption records…" description="Comparing planned, actual, leftover and unexplained quantities." /></div>
+      ) : !hasRecords ? (
+        <div className="card mb-5">
+          <EmptyState
+            icon={PackageX}
+            title="No waste records available"
+            description="No planned-vs-actual consumption records were returned for this project scope. Record material usage or run Waste Intelligence against a populated project."
+            action={
+              <button onClick={runAnalysis} disabled={!backendConnected || analysing} className="btn-secondary text-xs">
+                <RefreshCw size={13} /> Run Waste Analysis
+              </button>
+            }
+          />
+        </div>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -238,7 +253,7 @@ export default function WasteIntelligence() {
               { label: 'Planned Consumption', value: `${formatNumber(record.planned)} ${record.unit}`, sub: record.material, icon: ClipboardList, tone: 'bg-blue-50 text-primary' },
               { label: 'Actual Consumption', value: `${formatNumber(record.actual)} ${record.unit}`, sub: record.project, icon: TrendingUp, tone: variance > 0 ? 'bg-red-50 text-danger' : 'bg-emerald-50 text-success' },
               { label: 'Remaining Inventory', value: `${formatNumber(inventoryItem?.available ?? 0)} ${record.unit}`, sub: 'Current available stock', icon: PackageX, tone: 'bg-slate-100 text-slate-600' },
-              { label: 'Material Damage', value: `${formatNumber(record.damaged)} ${record.unit}`, sub: 'Recorded damage/loss', icon: AlertTriangle, tone: 'bg-amber-50 text-warning' },
+              { label: 'Material Damage', value: record.damaged === null ? 'Not reported' : `${formatNumber(record.damaged)} ${record.unit}`, sub: record.damaged === null ? 'Not provided by /waste/analyse' : 'Recorded damage/loss', icon: AlertTriangle, tone: 'bg-amber-50 text-warning' },
               { label: 'Unexplained Difference', value: `${formatNumber(record.unexplained)} ${record.unit}`, sub: 'Needs verification', icon: HelpCircle, tone: 'bg-violet-50 text-violet-600' },
             ].map((stat) => {
               const Icon = stat.icon;
@@ -300,7 +315,10 @@ export default function WasteIntelligence() {
               </div>
             </div>
             <div className="rounded-lg bg-amber-50/60 p-3 text-[11px] leading-relaxed text-amber-800">
-              <strong>{record.material} variance:</strong> the difference includes {formatNumber(record.damaged)} {record.unit} estimated damage and {formatNumber(record.unexplained)} {record.unit} unexplained from SQLite records requiring site reconciliation.
+              <strong>{record.material} variance:</strong>{' '}
+              {record.damaged === null
+                ? `damage quantity is not reported by the backend; ${formatNumber(record.unexplained)} ${record.unit} is flagged as unexplained and requires site reconciliation.`
+                : `the difference includes ${formatNumber(record.damaged)} ${record.unit} recorded damage and ${formatNumber(record.unexplained)} ${record.unit} unexplained requiring site reconciliation.`}
             </div>
           </div>
         </SectionCard>
@@ -344,7 +362,7 @@ export default function WasteIntelligence() {
           )}
           <div className="mt-3">
             <InfoBanner tone="warning" title="Causes are hypotheses until verified">
-              These are possible explanations derived from SQLite variance records. They must not be reported as confirmed facts until a site investigation is completed.
+              These are possible explanations derived from backend variance records. They must not be reported as confirmed facts until a site investigation is completed.
             </InfoBanner>
           </div>
         </SectionCard>
@@ -374,7 +392,7 @@ export default function WasteIntelligence() {
             <Badge tone={analysis.totalCost > 0 ? 'warning' : 'success'}>
               Total cost exposure {formatCurrency(analysis.totalCost)}
             </Badge>
-            <Badge tone="info">From SQLite waste records</Badge>
+            <Badge tone="info">From backend waste records</Badge>
           </div>
         </SectionCard>
 

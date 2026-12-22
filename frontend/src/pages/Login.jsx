@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { ArrowRight, Lock, ShieldAlert, Sparkles, User } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import PageHeader from '../components/PageHeader';
@@ -14,8 +14,7 @@ export default function Login() {
   const [error, setError] = useState('');
 
   if (isAuthenticated) {
-    navigate('/');
-    return null;
+    return <Navigate to="/" replace />;
   }
 
   const handleSubmit = async (e) => {
@@ -49,7 +48,7 @@ export default function Login() {
             </span>
           </div>
           <p className="text-sm font-semibold text-navy">Construction Intelligence</p>
-          <p className="mt-1 text-[11px] text-slate-500">Workspace sign-in</p>
+          <p className="mt-1 text-[11px] text-slate-500">Local demo session</p>
         </div>
 
         {error && (
@@ -93,25 +92,25 @@ export default function Login() {
           >
             {submitting ? (
               <>
-                <Sparkles size={14} className="animate-spin mr-2" /> Signing in…
+                <Sparkles size={14} className="animate-spin mr-2" /> Starting demo session…
               </>
             ) : (
               <>
-                <ArrowRight size={15} className="mr-2" /> Sign in to workspace
+                <ArrowRight size={15} className="mr-2" /> Start demo session
               </>
             )}
           </button>
         </form>
 
-        <InfoBanner tone="info" title="Demo credentials">
-          Any email and password are accepted for the demo workspace. The token is stored in
-          browser localStorage and sent as a Bearer header on API requests. This is a
-          client-side demonstration only — no real authentication is enforced by the backend.
+        <InfoBanner tone="info" title="Demo authentication only">
+          Any email and password are accepted. This creates a local browser session and a
+          Bearer header for API requests, but the FastAPI backend does not authenticate it.
+          No production login or identity check is performed.
         </InfoBanner>
 
         <div className="mt-6 text-center">
           <p className="text-[10px] text-slate-500">
-            Nexus Cycle AI · FastAPI + SQLite · {new Date().getFullYear()}
+            Nexus Cycle AI · FastAPI Backend · {new Date().getFullYear()}
           </p>
         </div>
       </SectionCard>

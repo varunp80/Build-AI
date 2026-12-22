@@ -78,9 +78,8 @@ function BrandMark({ compact }) {
 }
 
 export default function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }) {
-  const { user, stats, addToast, logout } = useApp();
+  const { user, stats, addToast, logout, backendConnected, loading, dbStatus } = useApp();
   const navigate = useNavigate();
-  const { backendConnected, loading } = useApp();
 
   const signOut = () => {
     logout();
@@ -176,7 +175,7 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobi
                 <span className={`relative inline-flex h-2 w-2 rounded-full ${backendConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
               </span>
               <p className="text-[11px] font-bold text-slate-200">
-                {loading ? 'CONNECTING...' : backendConnected ? 'FASTAPI + SQLITE' : 'BACKEND OFFLINE'}
+                {dbStatus.sidebarBadge}
               </p>
             </div>
             <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
@@ -207,8 +206,8 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobi
               <button
                 type="button"
                 onClick={signOut}
-                aria-label="Sign out"
-                title="Sign out"
+                aria-label="End demo session"
+                title="End demo session"
                 className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-white/[0.06] hover:text-slate-300"
               >
                 <LogOut size={14} />

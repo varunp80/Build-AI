@@ -29,14 +29,14 @@ import { historicalProjects, materialChartData } from '../data/mockData';
 import { formatCurrency, formatNumber } from '../utils/format';
 
 const analysisStages = [
-  'Querying completed SQLite projects…',
+  'Querying completed projects…',
   'Normalising material consumption rates…',
   'Comparing project dimensions and specifications…',
   'Returning historical baseline from FastAPI…',
 ];
 
 export default function HistoricalIntelligence() {
-  const { getHistoricalAnalysis, backendConnected, addToast } = useApp();
+  const { getHistoricalAnalysis, backendConnected, dbStatus, addToast } = useApp();
   const [searchParams] = useSearchParams();
   const analysisRef = useRef(null);
   const stageTimerRef = useRef(null);
@@ -47,6 +47,7 @@ export default function HistoricalIntelligence() {
   const [loading, setLoading] = useState(false);
   const [stage, setStage] = useState(0);
   const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
   const lastAutoKey = useRef(null);
 
   const selected = historicalProjects.find((project) => project.id === selectedId) || historicalProjects[0];
@@ -69,6 +70,7 @@ export default function HistoricalIntelligence() {
       return;
     }
     setLoading(true);
+    setError(null);
     setStage(0);
     setResult(null);
     analysisRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -82,15 +84,15 @@ export default function HistoricalIntelligence() {
       setResult({
         ...apiRes,
         summary: {
-          cementRate: cementRow?.rate || 0.24,
-          cementBaseline: cementRow?.baseline || 0,
+          cementRate: cementRow?.rate ?? null,
+          cementBaseline: cementRow?.baseline ?? null,
         },
         materials: (apiRes.materials || []).map((m) => ({
           ...m,
           example: `${formatNumber(m.baseline)} ${m.unit} @ ${m.rate} ${m.rateUnit}`,
         })),
         assumptions: [
-          `Derived from ${apiRes.comparableProjects?.length || 0} completed project(s) persisted in SQLite.`,
+          `Derived from ${apiRes.comparableProjects?.length || 0} completed project(s) persisted in backend.`,
           'Baseline represents unadjusted net consumption before structural BOQ contingency.',
         ],
         recommendations: [
@@ -100,8 +102,9 @@ export default function HistoricalIntelligence() {
           'Route final material purchase proposals through Decision Center approval.',
         ],
       });
-      addToast('success', 'Historical analysis complete', 'Computed by FastAPI from completed SQLite projects.');
+      addToast('success', 'Historical analysis complete', 'Computed by FastAPI from completed projects.');
     } catch (err) {
+      setError(err.message || 'Historical analysis failed.');
       addToast('error', 'Historical analysis failed', err.message);
     } finally {
       if (stageTimerRef.current) {
@@ -170,8 +173,8 @@ export default function HistoricalIntelligence() {
     <div className="fade-up">
       <PageHeader
         title="Historical Intelligence"
-        subtitle="Learn from completed SQLite construction projects to produce tighter, evidence-based material estimates."
-        badge={<DemoTag tone={backendConnected ? 'emerald' : 'danger'}>{backendConnected ? 'SQLite Historical Engine' : 'Offline'}</DemoTag>}
+        subtitle="Learn from completed construction projects to produce tighter, evidence-based material estimates."
+        badge={<DemoTag tone={backendConnected ? 'amber' : 'danger'}>{backendConnected ? 'Mixed: Live Analysis + Synthetic Reference' : 'Offline'}</DemoTag>}
         actions={
           <button onClick={runAnalysis} disabled={loading} className="btn-primary">
             {loading ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
@@ -207,8 +210,8 @@ export default function HistoricalIntelligence() {
         <SectionCard
           className="xl:col-span-7"
           title="Historical Project Database"
-          subtitle="Completed projects that feed the estimation baseline"
-          action={<Badge tone="info"><BookOpenCheck size={11} /> {historicalProjects.length} records</Badge>}
+          subtitle="Synthetic reference sample (not live backend rows)"
+          action={<Badge tone="warning"><BookOpenCheck size={11} /> {historicalProjects.length} synthetic</Badge>}
           bodyClassName="pt-3"
         >
           <div className="space-y-3">
@@ -363,18 +366,28 @@ export default function HistoricalIntelligence() {
           <div className="p-5 sm:p-6">
             {loading && (
               <div className="rounded-xl border border-dashed border-blue-200 bg-blue-50/30 py-4">
-                <LoadingState label={analysisStages[stage]} description="Running historical baseline analysis against the FastAPI + SQLite backend." />
+                <LoadingState label={analysisStages[stage]} description="Running historical baseline analysis against the FastAPI backend." />
                 <div className="mx-auto max-w-md px-8">
                   <div className="progress-track"><div className="progress-fill" style={{ width: `${((stage + 1) / analysisStages.length) * 100}%`, background: '#2563EB' }} /></div>
                   <div className="mt-2 flex justify-between text-[10px] text-slate-400">
                     <span>Step {stage + 1} of {analysisStages.length}</span>
-                    <span>{backendConnected ? 'FASTAPI + SQLITE' : 'CONNECTING'}</span>
+                    <span>{dbStatus.sidebarBadge}</span>
                   </div>
                 </div>
               </div>
             )}
 
-            {!loading && !result && (
+            {!loading && error && (
+              <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-900">
+                <p className="font-bold text-red-800">Historical analysis failed</p>
+                <p className="mt-1">{error}</p>
+                <button onClick={() => runAnalysis()} className="btn-secondary mt-3 py-1.5 text-xs">
+                  Retry analysis
+                </button>
+              </div>
+            )}
+
+            {!loading && !result && !error && (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 py-10 text-center">
                 <span className="grid h-11 w-11 place-items-center rounded-full bg-white text-primary ring-1 ring-slate-200"><Sparkles size={20} /></span>
                 <p className="mt-3 text-sm font-bold text-navy">No analysis generated yet</p>
@@ -391,7 +404,7 @@ export default function HistoricalIntelligence() {
                   <div>
                     <div className="flex items-center gap-2">
                       <Badge tone="success" dot>Analysis complete</Badge>
-                      <DemoTag>Backend SQLite Result</DemoTag>
+                      <DemoTag>Backend Result</DemoTag>
                     </div>
                     <h3 className="mt-2 text-base font-extrabold text-navy">Preliminary baseline for {formatNumber(result.area)} sq. ft.</h3>
                     <p className="mt-0.5 text-xs text-slate-500">
@@ -408,8 +421,8 @@ export default function HistoricalIntelligence() {
                 <div className="grid gap-3 lg:grid-cols-3">
                   <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
                     <p className="text-[10px] font-bold uppercase tracking-wide text-blue-600">Historical cement consumption</p>
-                    <p className="mt-1 text-sm font-bold text-navy">{result.materials[0].example}</p>
-                    <p className="mt-1 text-[11px] text-slate-500">Consumption rate: <strong className="text-navy">{result.summary.cementRate} bags per sq. ft.</strong></p>
+                    <p className="mt-1 text-sm font-bold text-navy">{result.materials?.[0]?.example || '—'}</p>
+                    <p className="mt-1 text-[11px] text-slate-500">Consumption rate: <strong className="text-navy">{result.summary.cementRate ?? '—'} {result.summary.cementRate !== null ? 'bags per sq. ft.' : ''}</strong></p>
                   </div>
                   <div className="rounded-xl border border-slate-200 bg-white p-4">
                     <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Target project area</p>

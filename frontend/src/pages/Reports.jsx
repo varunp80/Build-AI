@@ -75,7 +75,7 @@ export default function Reports() {
       const summary = [
         ['Nexus Cycle AI — Analytics Summary'],
         ['Reporting range', rangeLabel],
-        ['Live SQLite potential savings', stats.potentialSavings],
+        ['Live backend potential savings', stats.potentialSavings],
         ['Total estimated savings', totalSavings],
         ['Purchase value avoided', avoided],
         ['Recovery value', recoveryValue],
@@ -90,7 +90,11 @@ export default function Reports() {
       link.download = 'buildcycle-analytics-summary.csv';
       link.click();
       URL.revokeObjectURL(url);
-      addToast('success', 'Analytics summary generated', 'Summary synced with live SQLite portfolio.');
+      addToast(
+        'info',
+        'Analytics summary generated',
+        'Live workspace totals were refreshed; chart and catalog figures in this CSV remain synthetic demo datasets.',
+      );
     } finally {
       setGenerating(false);
     }
@@ -153,6 +157,14 @@ export default function Reports() {
       {generating && (
         <div className="mt-5 card"><LoadingState label="Preparing analytics summary…" description="Consolidating demo report data into a downloadable summary." /></div>
       )}
+
+      <div className="mt-5">
+        <InfoBanner tone="info" title="Live backend snapshot vs. synthetic report charts">
+          {backendConnected
+            ? `Live FastAPI workspace metrics: ${stats.activeProjects} active projects, ${stats.completedProjects} completed projects, ${stats.recoveryOpportunities} recovery opportunities, ${formatCurrency(stats.potentialSavings, true)} potential savings. The charts, purchase history, and CSV catalog below are static synthetic demo data (no backend reports endpoint exists yet).`
+            : 'Backend offline. The charts, purchase history, and CSV catalog below use static synthetic demo data.'}
+        </InfoBanner>
+      </div>
 
       <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-12">
         <SectionCard
@@ -218,7 +230,7 @@ export default function Reports() {
                   </div>
                 </div>
                 <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  <span className="text-[9px] text-slate-400">CSV · {backendConnected ? 'SQLite synced' : 'Offline'}</span>
+                  <span className="text-[9px] text-slate-400">Synthetic CSV · Demo dataset</span>
                   <button onClick={() => downloadCSV(report)} className="flex items-center gap-1 text-[10px] font-bold text-primary hover:underline"><Download size={11} /> Download</button>
                 </div>
               </div>

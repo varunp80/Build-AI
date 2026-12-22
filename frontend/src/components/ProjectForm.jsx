@@ -250,7 +250,7 @@ export default function ProjectForm({ project, onSubmit, onCancel, mode = 'creat
             <textarea id="specs" rows={4} className="input resize-none" value={values.materialSpecifications} onChange={(e) => set('materialSpecifications', e.target.value)} placeholder="Grades, brands and technical specifications..." />
           </div>
           <div className="rounded-lg bg-blue-50/60 p-3 text-[11px] leading-relaxed text-blue-700">
-            These details are persisted to SQLite and evaluated by the Historical & Material Requirement engine.
+            These details are persisted to backend and evaluated by the Historical & Material Requirement engine.
           </div>
         </div>
       )}
@@ -268,7 +268,7 @@ export default function ProjectForm({ project, onSubmit, onCancel, mode = 'creat
               const file = e.target.files?.[0];
               if (file) setBoqFile(file);
             }} />
-            {boqFile && <p className="mt-1.5 text-[10px] text-success">BOQ file attached ({boqFile.name}) — add or confirm material lines below to store in SQLite.</p>}
+            {boqFile && <p className="mt-1.5 text-[10px] text-success">BOQ file attached ({boqFile.name}) — add or confirm material lines below to store in backend.</p>}
           </div>
 
           <div className="rounded-xl border border-slate-200 p-3.5">
@@ -306,7 +306,7 @@ export default function ProjectForm({ project, onSubmit, onCancel, mode = 'creat
 
           <div className="rounded-lg bg-blue-50/70 p-3 text-[11px] leading-relaxed text-blue-800">
             <AlertCircle size={13} className="mr-1 inline" />
-            Material lines saved here persist to the SQLite workspace store and feed Requirement & Recovery matching.
+            Material lines saved here persist to the backend workspace store and feed Requirement & Recovery matching.
           </div>
 
           {errors.name && (

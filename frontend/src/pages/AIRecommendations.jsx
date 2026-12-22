@@ -19,10 +19,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import PageHeader from '../components/PageHeader';
+import Modal from '../components/Modal';
 import RecommendationCard from '../components/RecommendationCard';
 import Badge from '../components/Badge';
 import { SectionCard, DemoTag, InfoBanner, EmptyState } from '../components/Ui';
 import { formatCurrency, formatNumber } from '../utils/format';
+import { approvalBlockReason } from '../utils/recommendationSafety';
 
 const categories = [
   { key: 'all', label: 'All recommendations', icon: Bot },
@@ -44,6 +46,8 @@ const categoryTone = {
 export default function AIRecommendations() {
   const {
     recommendations,
+    inventory,
+    projects: portfolioProjects,
     addRecommendation,
     decideRecommendation,
     backendConnected,
@@ -57,8 +61,7 @@ export default function AIRecommendations() {
   const [decisionModal, setDecisionModal] = useState(null);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
-
-  const { inventory, projects: portfolioProjects } = useApp();
+  const [gateBlockMsg, setGateBlockMsg] = useState(null);
 
   const allRecommendations = useMemo(() => {
     // Generate risk alerts from real inventory shortage data
@@ -86,10 +89,13 @@ export default function AIRecommendations() {
           assumptions: ['Shortage figures reflect current inventory records', 'No inbound deliveries are scheduled'],
           impact: 'Project delay risk if not procured',
           status: 'pending',
+          // Locally derived alerts are review-only: they have no backend gate evidence.
+          gates: { G1_AVAILABILITY: 'UNRESOLVED' },
+          localOnly: true,
           created: new Date().toISOString(),
         };
       });
-    return [...recommendations, ...inventoryRiskAlerts, ...demoRecommendations.map((r) => ({ ...r, type: r.type || 'Demo', agent: `${r.agent} (Demo)` }))];
+    return [...recommendations, ...inventoryRiskAlerts, ...demoRecommendations.map((r) => ({ ...r, type: r.type || 'Demo', agent: `${r.agent} (Demo)`, localOnly: true }))];
   }, [recommendations, inventory, portfolioProjects, demoRecommendations]);
 
   const counts = useMemo(() => {
@@ -97,12 +103,15 @@ export default function AIRecommendations() {
     categories.slice(1).forEach((c) => {
       tally[c.key] = allRecommendations.filter((r) => r.type === c.key).length;
     });
+    const localCount = allRecommendations.filter((r) => r.localOnly).length;
     return {
       all: allRecommendations.length,
       pending: allRecommendations.filter((r) => r.status === 'pending').length,
+      backend: recommendations.length,
+      local: localCount,
       ...tally,
     };
-  }, [allRecommendations]);
+  }, [allRecommendations, recommendations.length]);
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -114,23 +123,56 @@ export default function AIRecommendations() {
   }, [allRecommendations, category, search]);
 
   const beginDecision = (rec, decision) => {
+    setGateBlockMsg(null);
     setDecisionModal({ rec, decision });
     setNote('');
   };
 
   const confirmDecision = async () => {
     if (!decisionModal) return;
+    const blockReason = approvalBlockReason(decisionModal.rec);
+    if (decisionModal.decision === 'approved' && blockReason) {
+      setGateBlockMsg(blockReason);
+      addToast('error', 'Safety gate blocked', blockReason);
+      return;
+    }
     if (decisionModal.decision === 'review' && !note.trim()) {
       addToast('error', 'Review note required', 'Explain what additional review is needed before submitting.');
       return;
     }
+    if (decisionModal.rec.localOnly) {
+      if (decisionModal.decision === 'approved') {
+        const msg = 'Approval blocked: locally derived or demo-only recommendations cannot be approved.';
+        setGateBlockMsg(msg);
+        addToast('error', 'Safety gate blocked', msg);
+        return;
+      }
+      if (decisionModal.decision === 'review' && !note.trim()) {
+        addToast('error', 'Review note required', 'Explain what additional review is needed before submitting.');
+        return;
+      }
+      if (String(decisionModal.rec.id || '').startsWith('demo-')) {
+        setDemoRecommendations((prev) => prev.map((item) => (
+          item.id === decisionModal.rec.id
+            ? { ...item, status: decisionModal.decision, decisionNote: note.trim() }
+            : item
+        )));
+      }
+      setDecisionModal(null);
+      setNote('');
+      addToast('info', `Local recommendation ${decisionModal.decision}`, 'Updated locally only; no backend record exists for this entry.');
+      return;
+    }
     setSubmitting(true);
+    setGateBlockMsg(null);
     try {
       await decideRecommendation(decisionModal.rec.id, decisionModal.decision, note.trim());
       setDecisionModal(null);
       setNote('');
     } catch (err) {
       if (err.status === 409) {
+        setGateBlockMsg(err.message);
+        setDecisionModal(null);
         addToast('error', 'Safety gate blocked', err.message);
       } else {
         addToast('error', 'Decision failed', err.message);
@@ -200,15 +242,22 @@ export default function AIRecommendations() {
       created: now,
       status: 'pending',
       ...base,
+      title: `Demo — ${base.title}`,
+      // Demo drafts never claim verified gates; FastAPI must still block approval.
+      gates: { DEMO_REVIEW: 'UNRESOLVED' },
+      evidenceIds: [],
       type,
     };
     try {
       await addRecommendation(rec);
       addToast('success', 'Recommendation created', `${base.title} is pending review.`);
     } catch (err) {
-      // Backend not available yet: keep the recommendation in local demo state.
-      setDemoRecommendations((prev) => [rec, ...prev]);
-      addToast('success', 'Recommendation created (demo)', `${base.title} saved locally until the FastAPI backend is connected.`);
+      if (!backendConnected || err.isNetworkError) {
+        setDemoRecommendations((prev) => [{ ...rec, localOnly: true }, ...prev]);
+        addToast('info', 'Recommendation saved locally (demo)', `${base.title} is stored locally only and cannot be approved until backed by verified gates.`);
+      } else {
+        addToast('error', 'Failed to create recommendation', err.message);
+      }
     }
     navigate(`/recommendations`);
   };
@@ -218,6 +267,7 @@ export default function AIRecommendations() {
     rejected: { title: 'Reject recommendation', verb: 'Reject', tone: 'danger' },
     review: { title: 'Request further review', verb: 'Request Review', tone: 'secondary' },
   };
+  const decisionBlockReason = decisionModal ? approvalBlockReason(decisionModal.rec) : null;
 
   return (
     <div className="fade-up">
@@ -251,6 +301,18 @@ export default function AIRecommendations() {
           </>
         }
       />
+
+      {gateBlockMsg && (
+        <div className="mt-4 rounded-xl border border-red-300 bg-red-50 p-4 text-xs text-red-900">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="font-bold text-red-800">Safety Gate Blocked Approval (HTTP 409)</p>
+              <p className="mt-1">{gateBlockMsg}</p>
+            </div>
+            <button onClick={() => setGateBlockMsg(null)} className="text-xs font-semibold text-red-700 hover:underline">Dismiss</button>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
         {categories.map((cat) => {
@@ -288,6 +350,10 @@ export default function AIRecommendations() {
               </button>
             ))}
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="info">Backend: {counts.backend}</Badge>
+            <Badge tone="warning">Local demo / derived: {counts.local}</Badge>
+          </div>
           <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 sm:w-64">
             <Search size={14} className="text-slate-400" />
             <input
@@ -310,7 +376,7 @@ export default function AIRecommendations() {
       {filtered.length === 0 ? (
         <div className="mt-5 card">
           <EmptyState
-            icon={category === 'all' ? CheckCircle2 : FileSearchIcon}
+            icon={category === 'all' ? CheckCircle2 : FileSearch}
             title={category === 'all' ? 'No recommendations' : `No ${category.toLowerCase()} recommendations`}
             description={category === 'all' ? 'All recommendations have been reviewed.' : 'Try a different category or clear the search.'}
             action={<button onClick={() => { setCategory('all'); setSearch(''); }} className="btn-secondary text-xs">View all recommendations</button>}
@@ -337,11 +403,14 @@ export default function AIRecommendations() {
         >
           <div className="space-y-3">
             {[
-              ['Material Estimation Agent', 'Forecasts material requirements from area, historical rates and BOQ lines.'],
-              ['Waste Intelligence Agent', 'Flags planned-vs-actual consumption variance and possible causes.'],
-              ['Material Recovery Agent', 'Matches surplus stock between sites using grade, condition and distance.'],
-              ['Procurement Optimization Agent', 'Ranks suppliers by landed cost, delivery time and reliability.'],
-              ['Material Intelligence Agent', 'Monitors inventory against project requirements and raises shortage alerts.'],
+              ['Asset Discovery & Availability (discover_assets)', 'Identifies candidate surplus assets and checks physical availability evidence (G1).'],
+              ['Technical Interoperability (assess_interoperability)', 'Compares specifications with unit normalization and T1/T2 precedence (G2).'],
+              ['Condition & Reuse Readiness (assess_condition)', 'Evaluates inspection, maintenance, test, and storage records (G3).'],
+              ['Ownership & Authorization (assess_transfer_authorization)', 'Checks title, contract clauses, and signed transfer consent (G4).'],
+              ['Procurement & Bid Intelligence (analyse_procurement)', 'Normalizes supplier quotes and evaluates commercial cost/schedule risks (C).'],
+              ['Waste Intelligence (waste_intelligence)', 'Flags planned-vs-actual consumption variance, root causes, and cost impact.'],
+              ['Project Risk (project_risk)', 'Builds a probability x impact risk register across schedule, cost, safety, compliance, and technical areas.'],
+              ['Construction Memory (construction_memory)', 'Matches verified surplus from completed projects and records consumption feedback.'],
             ].map(([agent, detail]) => (
               <div key={agent} className="flex gap-2.5 rounded-lg border border-slate-100 p-2.5">
                 <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-primary" />
@@ -371,7 +440,7 @@ export default function AIRecommendations() {
         </SectionCard>
 
         <InfoBanner tone="info" title="AI recommends, people decide">
-          No purchase, transfer or correction is executed without explicit human approval in the Decision Center. Recommendations come from the FastAPI backend orchestrator; demo entries are labelled.
+          No purchase, transfer or correction is executed without explicit human approval in the Decision Center. Backend recommendations come from the FastAPI orchestrator; demo and locally derived entries are labelled and cannot be approved until gates pass.
         </InfoBanner>
       </div>
 
@@ -385,7 +454,7 @@ export default function AIRecommendations() {
             <button onClick={() => setDecisionModal(null)} className="btn-secondary text-xs">Cancel</button>
             <button
               onClick={confirmDecision}
-              disabled={submitting}
+              disabled={submitting || (decisionModal?.decision === 'approved' && Boolean(decisionBlockReason))}
               className={
                 decisionModal?.decision === 'rejected'
                   ? 'btn-danger text-xs'
@@ -423,7 +492,12 @@ export default function AIRecommendations() {
                 placeholder={decisionModal.decision === 'review' ? 'Explain what additional review is required…' : 'Reason, conditions or verification steps…'}
               />
             </div>
-            {decisionModal.decision === 'approved' && (
+            {decisionModal.decision === 'approved' && decisionBlockReason && (
+              <InfoBanner tone="danger" title="Approval blocked by safety gates">
+                {decisionBlockReason} Request review or reject instead; do not bypass the backend gate check.
+              </InfoBanner>
+            )}
+            {decisionModal.decision === 'approved' && !decisionBlockReason && (
               <InfoBanner tone="success" title="Approval records intent only">
                 This demo does not create a purchase order or move physical materials. Execution remains a separate operational step.
               </InfoBanner>
