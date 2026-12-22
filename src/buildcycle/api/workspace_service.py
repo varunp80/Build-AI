@@ -64,7 +64,7 @@ def ensure_workspace_seeded(conn: sqlite3.Connection, raw_store: Any) -> None:
     """Seed baseline projects, materials, recovery lots, and transformer evidence if empty."""
     count = conn.execute("SELECT COUNT(*) FROM workspace_projects").fetchone()[0]
     if count == 0:
-        _seed_workspace_tables(conn)
+        _seed_workspace_tables(conn, db_path=getattr(raw_store, "db_path", None))
     _ensure_transformer_baseline(raw_store)
 
 
@@ -80,12 +80,12 @@ def reset_workspace_demo(conn: sqlite3.Connection, raw_store: Any) -> dict[str, 
     ):
         conn.execute(f"DELETE FROM {tbl}")
     conn.commit()
-    _seed_workspace_tables(conn)
+    _seed_workspace_tables(conn, db_path=getattr(raw_store, "db_path", None))
     _ensure_transformer_baseline(raw_store)
     return {"status": "reset", "projects": conn.execute("SELECT COUNT(*) FROM workspace_projects").fetchone()[0]}
 
 
-def _seed_workspace_tables(conn: sqlite3.Connection) -> None:
+def _seed_workspace_tables(conn: sqlite3.Connection, db_path: Any = None) -> None:
     now = _utc_now()
     today = _today_iso()
 
@@ -149,12 +149,17 @@ def _seed_workspace_tables(conn: sqlite3.Connection) -> None:
             (*r, now),
         )
 
+    from backend.app.database.connection import safe_database_metadata
+
+    db_target = db_path or getattr(conn, "database_url", None) or ":memory:"
+    db_meta = safe_database_metadata(db_target)
+    db_backend = db_meta.get("db_backend") or "Database"
     conn.execute(
         """
         INSERT OR IGNORE INTO workspace_activities (id, icon, tone, title, detail, created_at)
-        VALUES (?, 'sparkles', 'blue', 'Workspace synchronized with SQLite', 'Projects, leftover stock, and specialist agent store initialized.', ?)
+        VALUES (?, 'sparkles', 'blue', ?, 'Projects, leftover stock, and specialist agent store initialized.', ?)
         """,
-        ("act-init-1", now),
+        ("act-init-1", f"Workspace synchronized with {db_backend}", now),
     )
     conn.commit()
 
@@ -1202,7 +1207,19 @@ class WorkflowRunPayload(BaseModel):
 class HistoricalAnalysePayload(BaseModel):
     area: float = Field(default=2500, gt=0)
     constructionType: str = "Residential"
-    sample: str = "residential"
+    sample: bool | str = "residential"
+
+    @field_validator("sample", mode="before")
+    @classmethod
+    def _normalize_sample(cls, value: Any) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"false", "0", "no", "off", ""}:
+                return False
+            return True
+        raise ValueError("sample must be a boolean or string")
 
 
 class WasteIntelligencePayload(BaseModel):

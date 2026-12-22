@@ -687,3 +687,63 @@ def test_bootstrap_and_health_never_expose_database_credentials(tmp_path, monkey
         assert health_pg.json()["db_backend"] == "PostgreSQL"
         assert health_pg.json()["db_name"] == "neondb"
         assert health_pg.json()["db_path"] == "neondb"
+
+
+def test_historical_analyse_accepts_bool_and_string_sample(tmp_path, monkeypatch):
+    db_path = tmp_path / "historical_sample_types.db"
+    monkeypatch.setenv("BUILDCYCLE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BUILDCYCLE_SEED_WORKSPACE", "true")
+
+    with TestClient(app) as client:
+        for sample_value in (False, True, "false", "residential"):
+            resp = client.post(
+                "/api/v1/historical/analyse",
+                json={
+                    "area": 2500,
+                    "constructionType": "Residential",
+                    "sample": sample_value,
+                },
+            )
+            assert resp.status_code == 200
+            body = resp.json()
+            assert len(body["materials"]) >= 5
+            assert len(body["comparableProjects"]) >= 1
+
+        # Verify false and "false" behave identically (all completed projects considered)
+        resp_false = client.post(
+            "/api/v1/historical/analyse",
+            json={"area": 2500, "constructionType": "Residential", "sample": False},
+        )
+        resp_str_false = client.post(
+            "/api/v1/historical/analyse",
+            json={"area": 2500, "constructionType": "Residential", "sample": "false"},
+        )
+        assert len(resp_false.json()["comparableProjects"]) == len(
+            resp_str_false.json()["comparableProjects"]
+        )
+
+
+def test_seed_activity_uses_safe_runtime_database_backend(tmp_path):
+    from backend.app.database.connection import open_database_connection
+    from backend.app.database.migrations import init_db
+    from buildcycle.api.workspace_service import _seed_workspace_tables
+
+    db_path = tmp_path / "seed_activity_pg_label.db"
+    init_db(db_path)
+    conn = open_database_connection(db_path)
+    try:
+        _seed_workspace_tables(
+            conn,
+            db_path="postgresql://secret_user:secret_pw@ep-secret.neon.tech/neondb?sslmode=require",
+        )
+
+        row = conn.execute(
+            "SELECT title, detail FROM workspace_activities WHERE id = 'act-init-1'"
+        ).fetchone()
+        assert row is not None
+        assert row["title"] == "Workspace synchronized with PostgreSQL"
+        assert "SQLite" not in row["title"]
+        assert "secret_pw" not in row["title"]
+        assert "ep-secret" not in row["title"]
+    finally:
+        conn.close()

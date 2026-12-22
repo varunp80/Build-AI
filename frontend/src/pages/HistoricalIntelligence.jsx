@@ -196,7 +196,7 @@ export default function HistoricalIntelligence() {
         <InfoBanner tone={demoMode ? 'warning' : 'info'} title={demoMode ? 'Synthetic Demo Mode History' : 'Live Workspace History'}>
           {demoMode
             ? 'The comparison projects and rates below come exclusively from the offline synthetic Demo Mode dataset. No backend requests are made.'
-            : `Analysis honours the target area, construction type and sample scope you select, and is calculated from completed project records in ${dbStatus.footerLabel}. No synthetic reference records are mixed in.`}
+            : `Analysis honours the target area, construction type and sample scope you select, and is calculated from completed project records in ${dbStatus.backend ? `FastAPI + ${dbStatus.backend}` : 'the FastAPI workspace'}. No synthetic reference records are mixed in.`}
         </InfoBanner>
       </div>
 

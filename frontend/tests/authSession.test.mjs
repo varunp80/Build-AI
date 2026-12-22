@@ -135,3 +135,12 @@ test('App.jsx ProtectedRoute renders Outlet for nested React Router layout route
   assert.match(appSource, /import\s*\{[^}]*\bOutlet\b[^}]*\}\s*from\s*['"]react-router-dom['"]/);
   assert.match(appSource, /<Outlet\s*\/>/);
 });
+
+test('HistoricalIntelligence.jsx does not interpolate dbStatus.footerLabel into prose', () => {
+  const histSource = fs.readFileSync(
+    path.resolve('frontend/src/pages/HistoricalIntelligence.jsx'),
+    'utf8',
+  );
+  assert.doesNotMatch(histSource, /dbStatus\.footerLabel/);
+  assert.match(histSource, /dbStatus\.backend/);
+});
