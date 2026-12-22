@@ -406,3 +406,119 @@ def test_health_endpoint_remains_public(tmp_path, monkeypatch):
     with _client(tmp_path, monkeypatch) as client:
         resp = client.get("/api/v1/health")
         assert resp.status_code in (200, 404), resp.text
+
+
+def test_build_request_text_handles_missing_and_empty_issue_metadata():
+    from buildcycle.api.jira_integration import (
+        DataQualityIn,
+        JiraIssueIn,
+        JiraMappingIn,
+        JiraProjectIn,
+        _build_request_text,
+    )
+
+    project = JiraProjectIn(id="10000", key="KAN", name="My Kanban Space")
+    issues = [
+        JiraIssueIn(
+            id="10001",
+            key="KAN-1",
+            summary="Missing labels field",
+            issueType="Task",
+            status="To Do",
+            priority="Medium",
+            updated="2026-12-22T11:10:00.000Z",
+        ),
+        JiraIssueIn(
+            id="10002",
+            key="KAN-2",
+            summary="Empty labels list",
+            issueType="Task",
+            status="To Do",
+            labels=[],
+        ),
+        JiraIssueIn(
+            id="10003",
+            key="KAN-3",
+            summary="All optional metadata missing",
+            issueType=None,
+            status=None,
+            priority=None,
+            updated=None,
+            labels=["", "  "],
+        ),
+        JiraIssueIn(
+            id="10004",
+            key="KAN-4",
+            summary="Populated metadata",
+            issueType="Task",
+            status="In Progress",
+            priority="High",
+            updated="2026-12-22T11:12:00.000Z",
+            labels=["structural", " urgent "],
+        ),
+    ]
+
+    text = _build_request_text(
+        project=project,
+        issues=issues,
+        data_quality=DataQualityIn(),
+        mapping=JiraMappingIn(),
+        jira_site="https://example.atlassian.net",
+        nexus_project_id="prj-beta",
+        nexus_project_name="Project Beta",
+    )
+
+    assert (
+        "- KAN-1 — Missing labels field (type: Task; status: To Do; priority: Medium; updated: 2026-12-22T11:10:00.000Z)"
+        in text
+    )
+    assert "- KAN-2 — Empty labels list (type: Task; status: To Do)" in text
+    assert "- KAN-3 — All optional metadata missing\n" in text
+    assert "- KAN-3 — All optional metadata missing ()" not in text
+    assert (
+        "- KAN-4 — Populated metadata (type: Task; status: In Progress; priority: High; updated: 2026-12-22T11:12:00.000Z; labels: structural, urgent)"
+        in text
+    )
+
+
+def test_jira_recommendation_succeeds_with_missing_labels_and_optional_metadata(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        assert _create_mapping(client).status_code == 201
+
+        issues_with_gaps = [
+            {
+                "id": "10010",
+                "key": "ABC-10",
+                "summary": "Issue with missing labels",
+                "issueType": "Task",
+                "status": "To Do",
+                "priority": "Medium",
+                "updated": "2026-12-22T11:10:00.000Z",
+            },
+            {
+                "id": "10011",
+                "key": "ABC-11",
+                "summary": "Issue with empty labels and missing optional fields",
+                "labels": [],
+            },
+            {
+                "id": "10012",
+                "key": "ABC-12",
+                "summary": "Normal populated issue",
+                "issueType": "Task",
+                "status": "In Progress",
+                "priority": "High",
+                "updated": "2026-12-22T11:12:00.000Z",
+                "labels": ["cement", "reuse"],
+            },
+        ]
+
+        resp = client.post(
+            "/api/v1/jira/recommendation",
+            json=_payload(issues=issues_with_gaps),
+            headers=_headers(),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["nexusProjectId"] == NEXUS_PROJECT
+        assert body["recommendation"]["decision"] in VALID_DECISIONS

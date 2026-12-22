@@ -406,13 +406,24 @@ def _build_request_text(
     omitted = False
 
     for issue in issues:
-        meta = [
-            f"type: {issue.issueType}" if issue.issueType else None,
-            f"status: {issue.status}" if issue.status else None,
-            f"priority: {issue.priority}" if issue.priority else None,
-            f"updated: {issue.updated}" if issue.updated else None,
-            f"labels: {', '.join(issue.labels)}" if issue.labels else None,
+        meta: list[str] = []
+        for field_name, raw_value in (
+            ("type", issue.issueType),
+            ("status", issue.status),
+            ("priority", issue.priority),
+            ("updated", issue.updated),
+        ):
+            if raw_value is not None:
+                normalized = str(raw_value).strip()
+                if normalized:
+                    meta.append(f"{field_name}: {normalized}")
+        labels = [
+            str(label).strip()
+            for label in (issue.labels or [])
+            if label is not None and str(label).strip()
         ]
+        if labels:
+            meta.append(f"labels: {', '.join(labels)}")
         suffix = f" ({'; '.join(meta)})" if meta else ""
         block = [f"- {issue.key} — {issue.summary}{suffix}"]
         if issue.description:
